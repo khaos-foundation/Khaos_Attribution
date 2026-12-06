@@ -85,8 +85,10 @@ TIER_FILE="$WORKTREE_GITDIR/khaos-tier"
 CORE_FULL_PATHS="pyproject.toml uv.lock */contract.py contract.py .github/* scripts/gate.sh scripts/gate.conf.sh
   scripts/install* scripts/sync-gpu.sh Commands/*"
 # An added line that removes, moves or renames a file, as tests/confine.py and the guard count them; it leans towards
-# raising, since a false raise costs one more gate run.
+# raising, since a false raise costs one more gate run. Only product code counts: a test file removing what it made
+# is not a removal (TEST_FILES_RE).
 REMOVAL_RE='os\.(remove|unlink|rmdir|removedirs|rename|renames|replace|truncate)\(|shutil\.(rmtree|move)\(|\.(unlink|rmdir|rmtree)\(|\.(rename|replace)\((Path|os\.|[A-Za-z_]*(path|dir|dst|dest|target|new)[A-Za-z_]*)|(^|[;&|[:space:](`"'"'"'])(rm|rmdir|truncate)[[:space:]]|-delete([[:space:]]|$)|git[[:space:]]+(-C[[:space:]]+[^[:space:]]+[[:space:]]+)?(clean|branch[[:space:]]+-[dD]|tag[[:space:]]+-d|worktree[[:space:]]+remove|push[[:space:]].*(--delete|[[:space:]]:))|Remove-Item|rmSync|unlinkSync|rmdirSync|fs\.(rm|unlink|rmdir)\(|["'"'"'](rm|rmdir)["'"'"'][[:space:]]*,'
+TEST_FILES_RE='(^|/)tests?/|(^|/)(test_[^/]*|[^/]*_test\.py|[^/]*_selftest\.py|conftest\.py|[^/]*_cases\.(py|json))$'
 # Cleared at exit: the lock this run took and the temp folder it made.
 HELD_LOCK=""
 RUN_TMP=""
@@ -410,7 +412,7 @@ added_lines() {
 }
 
 # "<tier> <why>": the least tier this change needs. Full for a path in CORE_FULL_PATHS or this repository's FULL_PATHS,
-# or an added line that removes; words when every path is under docs/ or a .md file other than CLAUDE.md and .claude/;
+# or an added line that removes, in product code; words when every path is under docs/ or a .md file other than CLAUDE.md and .claude/;
 # ordinary otherwise.
 tier_floor() {
   local paths p glob hit
@@ -425,7 +427,8 @@ tier_floor() {
       case "$p" in $glob) echo "full $p"; return ;; esac
     done
   done <<< "$paths"
-  hit=$(printf '%s\n' "$paths" | added_lines | LC_ALL=C grep -a -E -m1 -e "$REMOVAL_RE" | cut -c1-160)
+  hit=$(printf '%s\n' "$paths" | grep -vE "$TEST_FILES_RE" | added_lines | LC_ALL=C grep -a -E -m1 -e "$REMOVAL_RE" |
+    cut -c1-160)
   [ -n "$hit" ] && { echo "full a removal: $hit"; return; }
   while IFS= read -r p; do
     case "$p" in
