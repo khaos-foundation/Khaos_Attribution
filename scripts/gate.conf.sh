@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2034
 # This repository's own part of scripts/gate.sh, which sources it: its gates, the commands they run and what a change
 # maps to. Every name here has a default in gate.sh; GATE_CORE is gate.sh's blob, which the suite holds it to.
-GATE_CORE=0d702b01651536ff1a8d384e8ef17ace9d8a33d7
+GATE_CORE=18a912a1599a7cdd3566475fe14aa1e8e9d4372c
 
 ALL_GATES="pytest"
 # Named only, never in all, --changed or --quick: the release needs it, and a machine without torch must not go red.
@@ -63,6 +63,9 @@ gates_for() {
   fi
   return 0
 }
+
+# Every change here is full tier: this repository is the contract.
+FULL_PATHS="*"
 
 # Only the torch gate sets it, on its own command: left in a shell it would change every other gate's skip rule.
 unset KHAOS_TORCH_RUN
