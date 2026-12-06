@@ -83,10 +83,10 @@ IS_WORKTREE=""
 TIER_FILE="$WORKTREE_GITDIR/khaos-tier"
 # Changed paths that make a change full tier in every repository: pins and locks, CI, the gate, the installers.
 CORE_FULL_PATHS="pyproject.toml uv.lock */contract.py contract.py .github/* scripts/gate.sh scripts/gate.conf.sh
-  scripts/install* scripts/sync-gpu.sh"
+  scripts/install* scripts/sync-gpu.sh Commands/*"
 # An added line that removes, moves or renames a file, as tests/confine.py and the guard count them; it leans towards
 # raising, since a false raise costs one more gate run.
-REMOVAL_RE='os\.(remove|unlink|rmdir|removedirs|rename|renames|replace|truncate)\(|shutil\.(rmtree|move)\(|\.(unlink|rmdir|rmtree)\(|\.(rename|replace)\((Path|os\.|[A-Za-z_]*(path|dir|dst|dest|target|new)[A-Za-z_]*)|(^|[;&|[:space:](`"'"'"'])(rm|rmdir|truncate)[[:space:]]|-delete([[:space:]]|$)|git[[:space:]]+(-C[[:space:]]+[^[:space:]]+[[:space:]]+)?(clean|branch[[:space:]]+-[dD]|tag[[:space:]]+-d|worktree[[:space:]]+remove|push[[:space:]].*(--delete|[[:space:]]:))|Remove-Item|rmSync|unlinkSync|rmdirSync|fs\.(rm|unlink|rmdir)\('
+REMOVAL_RE='os\.(remove|unlink|rmdir|removedirs|rename|renames|replace|truncate)\(|shutil\.(rmtree|move)\(|\.(unlink|rmdir|rmtree)\(|\.(rename|replace)\((Path|os\.|[A-Za-z_]*(path|dir|dst|dest|target|new)[A-Za-z_]*)|(^|[;&|[:space:](`"'"'"'])(rm|rmdir|truncate)[[:space:]]|-delete([[:space:]]|$)|git[[:space:]]+(-C[[:space:]]+[^[:space:]]+[[:space:]]+)?(clean|branch[[:space:]]+-[dD]|tag[[:space:]]+-d|worktree[[:space:]]+remove|push[[:space:]].*(--delete|[[:space:]]:))|Remove-Item|rmSync|unlinkSync|rmdirSync|fs\.(rm|unlink|rmdir)\(|["'"'"'](rm|rmdir)["'"'"'][[:space:]]*,'
 # Cleared at exit: the lock this run took and the temp folder it made.
 HELD_LOCK=""
 RUN_TMP=""
@@ -304,15 +304,23 @@ venv_own_why() {
   [ -x .venv/bin/python ] || { echo "it has no .venv/bin/python of its own"; return; }
   # -I without -S: site is what sets a venv's prefix.
   .venv/bin/python -I -c '
-import os, sys
-venv, main = os.path.realpath(sys.argv[1]), os.path.realpath(sys.argv[2])
-if os.path.realpath(sys.prefix) != venv:
+import glob, os, sys
+venv_at, main_at, here_at = sys.argv[1], sys.argv[2], sys.argv[3]
+venvs = {os.path.abspath(venv_at), os.path.realpath(venv_at)}
+mains = {os.path.abspath(main_at), os.path.realpath(main_at)}
+heres = {os.path.abspath(here_at), os.path.realpath(here_at)}
+def under(path, roots):
+    return any(path == r or path.startswith(r + os.sep) for r in roots)
+if os.path.realpath(sys.prefix) not in venvs:
     sys.exit(print("its python runs in %s" % sys.prefix))
+# Paths as written, never resolved: a venv'"'"'s bin/python is itself a link out of it. The worktree sits inside the
+# main checkout, so a path under the worktree is its own.
 def other(path):
-    path = os.path.realpath(path)
-    return path == main or path.startswith(main + os.sep) or (os.sep + ".venv" + os.sep in path + os.sep
-                                                               and not (path + os.sep).startswith(venv + os.sep))
-bindir = os.path.join(venv, "bin")
+    path = os.path.abspath(path)
+    if under(path, heres):
+        return False
+    return under(path, mains) or (os.sep + ".venv" + os.sep in path + os.sep and not under(path, venvs))
+bindir = os.path.join(venv_at, "bin")
 for name in sorted(os.listdir(bindir)):
     full = os.path.join(bindir, name)
     if os.path.islink(full) or not os.path.isfile(full):
@@ -327,13 +335,12 @@ for name in sorted(os.listdir(bindir)):
             word = word.lstrip(b"#!").decode("utf-8", "replace")
             if word.startswith(os.sep) and "python" in os.path.basename(word) and other(word):
                 sys.exit(print("%s still runs %s" % (os.path.join(".venv", "bin", name), word)))
-import glob
-for pth in glob.glob(os.path.join(venv, "lib", "python*", "site-packages", "*.pth")):
+for pth in glob.glob(os.path.join(venv_at, "lib", "python*", "site-packages", "*.pth")):
     for line in open(pth, encoding="utf-8", errors="replace"):
         line = line.strip()
         if line.startswith(os.sep) and other(line):
             sys.exit(print("%s names %s" % (os.path.basename(pth), line)))
-' "$PWD/.venv" "$main" 2>&1
+' "$PWD/.venv" "$main" "$PWD" 2>&1
 }
 
 # The lock this run takes: its worktree's when it runs on a venv of its own, else the repository's.
@@ -377,9 +384,13 @@ contract_moved() {
   echo "the contract checkout ${1%% *} moved during the run (${1##* } to ${now##* }); run again"
 }
 
-# The changed paths, as changed_paths gives them, or those of the commits $TIER_RANGE names.
+# The changed paths, or those of the commits $TIER_RANGE names; a rename as both its paths, so a file moved out of a
+# full-tier folder still counts.
 tier_paths() {
-  if [ -n "${TIER_RANGE:-}" ]; then git diff --name-only "$TIER_RANGE" --; else changed_paths; fi
+  local base
+  if [ -n "${TIER_RANGE:-}" ]; then git diff --no-renames --name-only "$TIER_RANGE" --; return; fi
+  base=$(git merge-base HEAD origin/main 2>/dev/null) || base=HEAD
+  { git diff --no-renames --name-only "$base" --; git ls-files --others --exclude-standard; } | sort -u
 }
 
 # The lines the change adds to the code files among the paths on stdin, each as "<path>: <line>".

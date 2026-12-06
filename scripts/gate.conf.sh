@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2034
 # This repository's own part of scripts/gate.sh, which sources it: its gates, the commands they run and what a change
 # maps to. Every name here has a default in gate.sh; GATE_CORE is gate.sh's blob, which the suite holds it to.
-GATE_CORE=18a912a1599a7cdd3566475fe14aa1e8e9d4372c
+GATE_CORE=4a61e351c0c84b3069232a440d64d4781ffa867a
 
 ALL_GATES="pytest"
 # Named only, never in all, --changed or --quick: the release needs it, and a machine without torch must not go red.
