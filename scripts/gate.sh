@@ -19,7 +19,7 @@ text = open(path, encoding="utf-8", errors="replace").read().strip()
 if not text:
     sys.exit(0)
 lines = text.splitlines()
-summary = "; ".join(l for l in lines if l.startswith(("== ", "PASS ", "FAIL ", "SKIP ", "DRIFT ")))
+summary = "; ".join(l for l in lines if l.startswith(("== ", "PASS ", "FAIL ", "SKIP ", "DRIFT ", "TIER ", "LEFT ")))
 if red and not active:
     print(json.dumps({"decision": "block", "systemMessage": summary,
                       "reason": "A gate is red. Fix it before stopping:\n" + "\n".join(lines[-150:])}))
@@ -50,6 +50,7 @@ VENV=.venv/bin
   NO_TEST_OK_GLOBS=   # globs kept from before NO_TEST_OK took exact paths; they only shrink
   SIBLING_PINS=       # the tests here that read another repository, read as text by pins_declared
   GATE_CORE=          # the git blob of this file, which this repository's suite holds it to
+  FULL_PATHS=         # globs whose change is full tier here, besides CORE_FULL_PATHS; a conf only adds to them
 }
 # A conf's gate commands and its changed-path mapping; plan_from turns the mapping's lines into PLAN.
 gate_cmd() { return 1; }
@@ -68,10 +69,34 @@ fi
 # Every gate reads this checkout's code: a worktree shares a venv whose editable install is the main checkout's.
 if [ -n "$SRC_ON_PATH" ]; then export PYTHONPATH="$PWD/src"; fi
 GITDIR=$(git rev-parse --git-common-dir) || exit 2
+# The repository's lock: every run on the venv the main checkout's runs use. A worktree on its own venv takes its own
+# (choose_lock).
 LOCK="$GITDIR/khaos-gate.lock"
+LOCK_WORDS="this repository's lock"
 GREEN="$GITDIR/khaos-gate.green"
 # Per worktree: each checkout remembers its own last quick run, and the test files a quick run had to skip.
 WORKTREE_GITDIR=$(git rev-parse --absolute-git-dir) || exit 2
+# A linked worktree, not the main checkout: their git folders differ once links are resolved.
+IS_WORKTREE=""
+[ "$(cd "$GITDIR" && pwd -P)" = "$(cd "$WORKTREE_GITDIR" && pwd -P)" ] || IS_WORKTREE=1
+# The tier the work in this worktree was declared at, when it was made; a run raises it from the change, never lowers it.
+TIER_FILE="$WORKTREE_GITDIR/khaos-tier"
+# Changed paths that make a change full tier in every repository: pins and locks, CI, the gate, the installers.
+CORE_FULL_PATHS="pyproject.toml uv.lock */contract.py contract.py .github/* scripts/gate.sh scripts/gate.conf.sh
+  scripts/install* scripts/sync-gpu.sh Commands/*"
+# An added line that removes, moves or renames a file, as tests/confine.py and the guard count them; it leans towards
+# raising, since a false raise costs one more gate run. Only product code counts: a test file removing what it made
+# is not a removal (TEST_FILES_RE).
+REMOVAL_RE='os\.(remove|unlink|rmdir|removedirs|rename|renames|replace|truncate)\(|shutil\.(rmtree|move)\(|\.(unlink|rmdir|rmtree)\(|\.(rename|replace)\((Path|os\.|[A-Za-z_]*(path|dir|dst|dest|target|new)[A-Za-z_]*)|(^|[;&|[:space:](`"'"'"'])(rm|rmdir|truncate)[[:space:]]|-delete([[:space:]]|$)|git[[:space:]]+(-C[[:space:]]+[^[:space:]]+[[:space:]]+)?(clean|branch[[:space:]]+-[dD]|tag[[:space:]]+-d|worktree[[:space:]]+remove|push[[:space:]].*(--delete|[[:space:]]:))|Remove-Item|rmSync|unlinkSync|rmdirSync|fs\.(rm|unlink|rmdir)\(|["'"'"'](rm|rmdir)["'"'"'][[:space:]]*,'
+TEST_FILES_RE='(^|/)tests?/|(^|/)(test_[^/]*|[^/]*_test\.py|[^/]*_selftest\.py|conftest\.py|[^/]*_cases\.(py|json))$'
+# Cleared at exit: the lock this run took and the temp folder it made.
+HELD_LOCK=""
+RUN_TMP=""
+cleanup() {
+  [ -z "$HELD_LOCK" ] || rm -rf "${HELD_LOCK:?}"
+  [ -z "$RUN_TMP" ] || rm -rf "${RUN_TMP:?}"
+}
+trap cleanup EXIT
 QUICK="$WORKTREE_GITDIR/khaos-gate.quick"
 OWED="$QUICK.owed"
 # The pins this branch turned red ("<holder> <test id>"), and those a run had to skip ("<holder> <why>"), one pair of
@@ -86,7 +111,7 @@ QUICK_MAX_FILES=25
 QUICK_PYTEST="${TEST_ENV:+$TEST_ENV }$VENV/python -m pytest -q -p no:cacheprovider"
 
 usage() {
-  echo "usage: scripts/gate.sh [all | <gate>... | --changed | --plan | --quick | --hook | --unnamed | --stale] [--budget SECONDS]"
+  echo "usage: scripts/gate.sh [all | <gate>... | --changed | --plan | --quick | --hook | --unnamed | --stale | --tier-floor [RANGE]] [--budget SECONDS]"
   echo "all: $ALL_GATES"
   [ -z "$OTHER_GATES" ] || echo "by name only: $OTHER_GATES"
   echo "pins: the tests a repository beside this one holds on it, which --changed and --quick also run"
@@ -254,14 +279,185 @@ state_key() {
 
 take_lock() {
   if ! mkdir "$LOCK" 2> /dev/null; then
-    local pid
+    local pid made
     pid=$(cat "$LOCK/pid" 2> /dev/null)
-    if [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null; then return 1; fi
+    if [ -n "$pid" ]; then
+      kill -0 "$pid" 2> /dev/null && return 1
+    else
+      # A taker writes its pid just after its mkdir: a lock without one, made in the last ten seconds, is held.
+      made=$(stat -c %Y "$LOCK" 2> /dev/null || stat -f %m "$LOCK" 2> /dev/null || echo 0)
+      [ $(( $(date +%s) - made )) -lt 10 ] && return 1
+    fi
     rm -rf "${LOCK:?}"
     mkdir "$LOCK" 2> /dev/null || return 1
   fi
   echo $$ > "$LOCK/pid"
-  trap 'rm -rf "${LOCK:?}"' EXIT
+  HELD_LOCK=$LOCK
+}
+
+# Empty when this checkout runs on a venv of its own, a worktree's clone that names nothing of another venv or checkout;
+# otherwise why not. Only such a run leaves the repository's lock to the runs that share a venv.
+venv_own_why() {
+  local main here
+  here=$(pwd -P)
+  main=$(main_checkout) && main=$(cd "$main" && pwd -P) || { echo "its main checkout was not found"; return; }
+  [ "$here" = "$main" ] && { echo "this is the main checkout"; return; }
+  [ -L .venv ] && { echo ".venv is a link to a shared venv"; return; }
+  [ -x .venv/bin/python ] || { echo "it has no .venv/bin/python of its own"; return; }
+  # -I without -S: site is what sets a venv's prefix.
+  .venv/bin/python -I -c '
+import glob, os, sys
+venv_at, main_at, here_at = sys.argv[1], sys.argv[2], sys.argv[3]
+venvs = {os.path.abspath(venv_at), os.path.realpath(venv_at)}
+mains = {os.path.abspath(main_at), os.path.realpath(main_at)}
+heres = {os.path.abspath(here_at), os.path.realpath(here_at)}
+def under(path, roots):
+    return any(path == r or path.startswith(r + os.sep) for r in roots)
+if os.path.realpath(sys.prefix) not in venvs:
+    sys.exit(print("its python runs in %s" % sys.prefix))
+# Paths as written, never resolved: a venv'"'"'s bin/python is itself a link out of it. The worktree sits inside the
+# main checkout, so a path under the worktree is its own.
+def other(path):
+    path = os.path.abspath(path)
+    if under(path, heres):
+        return False
+    return under(path, mains) or (os.sep + ".venv" + os.sep in path + os.sep and not under(path, venvs))
+bindir = os.path.join(venv_at, "bin")
+for name in sorted(os.listdir(bindir)):
+    full = os.path.join(bindir, name)
+    if os.path.islink(full) or not os.path.isfile(full):
+        continue
+    with open(full, "rb") as handle:
+        head = handle.read(4096)
+    if not head.startswith(b"#!"):
+        continue
+    # The first line names the interpreter; for a long path uv writes #!/bin/sh and an exec line naming it.
+    for line in head.split(b"\n")[:3]:
+        for word in line.replace(b"\x27", b" ").replace(b"\x22", b" ").split():
+            word = word.lstrip(b"#!").decode("utf-8", "replace")
+            if word.startswith(os.sep) and "python" in os.path.basename(word) and other(word):
+                sys.exit(print("%s still runs %s" % (os.path.join(".venv", "bin", name), word)))
+for pth in glob.glob(os.path.join(venv_at, "lib", "python*", "site-packages", "*.pth")):
+    for line in open(pth, encoding="utf-8", errors="replace"):
+        line = line.strip()
+        if line.startswith(os.sep) and other(line):
+            sys.exit(print("%s names %s" % (os.path.basename(pth), line)))
+' "$PWD/.venv" "$main" "$PWD" 2>&1
+}
+
+# The lock this run takes: its worktree's when it runs on a venv of its own, else the repository's.
+choose_lock() {
+  local why
+  why=$(venv_own_why)
+  if [ -z "$why" ]; then
+    LOCK="$WORKTREE_GITDIR/khaos-gate.lock"
+    LOCK_WORDS="this worktree's lock"
+  elif [ -n "$IS_WORKTREE" ]; then
+    echo "NOTE lock: this repository's, since $why"
+  fi
+}
+
+# Every test run in its own temp folder under the one it was given, removed when it ends: pytest's base temp,
+# tempfile and numba's cache are then never another run's.
+run_temp() {
+  local base=${TMPDIR:-/tmp}
+  base=${base%/}
+  RUN_TMP=$(mktemp -d "$base/khaos-gate-run.XXXXXX") || { RUN_TMP=""; return 0; }
+  export TMPDIR="$RUN_TMP"
+}
+
+# The contract checkout a room's tests read, by its HEAD: the one beside this worktree when there is one, else the one
+# beside the main checkout. Nothing for the contract itself. A run during which it moved is never green.
+contract_state() {
+  local dir main
+  main=$(main_checkout) || return 0
+  [ "$(basename "$main")" = Khaos_Attribution ] && return 0
+  dir=""
+  if [ -e ../Khaos_Attribution/.git ]; then dir=$(cd ../Khaos_Attribution && pwd)
+  elif [ -e "${main%/*}/Khaos_Attribution/.git" ]; then dir="${main%/*}/Khaos_Attribution"; fi
+  [ -n "$dir" ] && printf '%s %s\n' "$dir" "$(git -C "$dir" rev-parse HEAD 2> /dev/null)"
+}
+
+# Empty when the contract checkout is where it was at $1; otherwise the line that says it moved.
+contract_moved() {
+  local now
+  now=$(contract_state)
+  [ "$now" = "$1" ] && return 0
+  echo "the contract checkout ${1%% *} moved during the run (${1##* } to ${now##* }); run again"
+}
+
+# The changed paths, or those of the commits $TIER_RANGE names; a rename as both its paths, so a file moved out of a
+# full-tier folder still counts.
+tier_paths() {
+  local base
+  if [ -n "${TIER_RANGE:-}" ]; then git diff --no-renames --name-only "$TIER_RANGE" --; return; fi
+  base=$(git merge-base HEAD origin/main 2>/dev/null) || base=HEAD
+  { git diff --no-renames --name-only "$base" --; git ls-files --others --exclude-standard; } | sort -u
+}
+
+# The lines the change adds to the code files among the paths on stdin, each as "<path>: <line>".
+added_lines() {
+  local base p
+  base=$(git merge-base HEAD origin/main 2>/dev/null) || base=HEAD
+  code_paths | while IFS= read -r p; do
+    if [ -n "${TIER_RANGE:-}" ]; then
+      git diff -U0 "$TIER_RANGE" -- "$p" 2> /dev/null | grep -E '^\+' | grep -vE '^\+\+\+ ' | cut -c2-
+    elif git ls-files --error-unmatch -- "$p" > /dev/null 2>&1; then
+      git diff -U0 "$base" -- "$p" 2> /dev/null | grep -E '^\+' | grep -vE '^\+\+\+ ' | cut -c2-
+    elif [ -f "$p" ] && grep -Iq '' -- "$p" 2> /dev/null; then
+      # A new file is added whole; a binary one (bytecode, audio) adds no line.
+      cat -- "$p"
+    fi | LC_ALL=C sed "s#^#$p: #"
+  done
+}
+
+# "<tier> <why>": the least tier this change needs. Full for a path in CORE_FULL_PATHS or this repository's FULL_PATHS,
+# or an added line that removes, in product code; words when every path is under docs/ or a .md file other than CLAUDE.md and .claude/;
+# ordinary otherwise.
+tier_floor() {
+  local paths p glob hit
+  local -a globs=()
+  paths=$(tier_paths | grep -v '^$')
+  [ -z "$paths" ] && { echo "words nothing changed"; return; }
+  # Read, never expanded: a glob here names changed paths, not files on disk.
+  read -r -d "" -a globs <<< "$CORE_FULL_PATHS $FULL_PATHS" || true
+  while IFS= read -r p; do
+    for glob in ${globs[@]+"${globs[@]}"}; do
+      # shellcheck disable=SC2254
+      case "$p" in $glob) echo "full $p"; return ;; esac
+    done
+  done <<< "$paths"
+  hit=$(printf '%s\n' "$paths" | grep -vE "$TEST_FILES_RE" | added_lines | LC_ALL=C grep -a -E -m1 -e "$REMOVAL_RE" |
+    cut -c1-160)
+  [ -n "$hit" ] && { echo "full a removal: $hit"; return; }
+  while IFS= read -r p; do
+    case "$p" in
+      CLAUDE.md|*/CLAUDE.md|.claude/*) echo "ordinary $p"; return ;;
+      docs/*|*.md) ;;
+      *) echo "ordinary $p"; return ;;
+    esac
+  done <<< "$paths"
+  echo "words only docs and .md files"
+}
+
+tier_rank() { case "$1" in words) echo 1 ;; full) echo 3 ;; *) echo 2 ;; esac; }
+
+# Sets TIER to the declared tier raised to the change's floor, saying a raise and then the tier (not the tier with
+# `quiet`); a linked worktree records a raise.
+settle_tier() {
+  local declared floor why
+  declared=$(cat "$TIER_FILE" 2> /dev/null)
+  case "$declared" in words|ordinary|full) ;; *) declared=ordinary ;; esac
+  floor=$(tier_floor)
+  why=${floor#* }
+  floor=${floor%% *}
+  TIER=$declared
+  if [ "$(tier_rank "$floor")" -gt "$(tier_rank "$declared")" ]; then
+    TIER=$floor
+    echo "TIER raised to $floor: $why"
+    [ -z "$IS_WORKTREE" ] || printf '%s\n' "$floor" > "$TIER_FILE"
+  fi
+  [ "${1:-}" = quiet ] || echo "TIER $TIER"
 }
 
 # The test files a quick run had to skip, those that still exist.
@@ -542,7 +738,11 @@ run_gates() {
       left=$(( deadline - $(date +%s) ))
       if [ "$left" -le 0 ]; then echo "SKIP $g: out of time"; skipped=1; continue; fi
     fi
-    if [ "$g" = pins ]; then cmd="bash $(printf %q "$SELF") --pins"; else cmd=$(gate_cmd "$g"); fi
+    case "$g" in
+      pins) cmd="bash $(printf %q "$SELF") --pins" ;;
+      words) cmd="pytest_by_folder $WORDS_TESTS" ;;
+      *) cmd=$(gate_cmd "$g") ;;
+    esac
     echo "== gate $g: $cmd"
     log=$(mktemp)
     start=$(date +%s)
@@ -574,6 +774,7 @@ BUDGET=0
 PLAN_ONLY=""
 STALE_ONLY=""
 TARGET=""
+TIER_RANGE=""
 WORKSPACE=""
 ONLY=""
 NAMES=()
@@ -590,6 +791,7 @@ while [ $# -gt 0 ]; do
     --pins-for) MODE=pins_for; TARGET=${2:-}; shift ;;
     --workspace) WORKSPACE=${2:-}; shift ;;
     --only) ONLY=${2:-}; shift ;;
+    --tier-floor) MODE=tier_floor; case "${2:-}" in ''|-*) ;; *) TIER_RANGE=$2; shift ;; esac ;;
     -h|--help) usage; exit 0 ;;
     *) NAMES+=("$1") ;;
   esac
@@ -650,6 +852,7 @@ case "$MODE" in
     [ "$BUDGET" -gt 0 ] && [ "$BUDGET" -lt "$secs" ] && secs=$BUDGET
     now=$(branch_files)
     fresh=$(comm -23 <(printf '%s\n' "$now" | sort -u) <(sort -u "$QUICK" 2> /dev/null) | cut -d' ' -f2-)
+    [ -z "$fresh" ] || settle_tier quiet
     remember() { printf '%s\n' "$now" > "$QUICK.tmp" && mv "$QUICK.tmp" "$QUICK"; }
     if [ -z "$fresh" ]; then
       # A change undone counts for a pin it had turned red: the pins run again to see.
@@ -692,7 +895,11 @@ case "$MODE" in
       tests=$own
       count=$n_own
     fi
-    take_lock || { echo "SKIP quick: another gate run holds this repository's lock"; finish 0; }
+    choose_lock
+    take_lock || { echo "SKIP quick: another gate run holds $LOCK_WORDS"; finish 0; }
+    run_temp
+    contract_at=$(contract_state)
+    echo "TIER $TIER"
     log=$(mktemp)
     start=$(date +%s)
     left=$(( secs - ($(date +%s) - began) ))
@@ -700,6 +907,13 @@ case "$MODE" in
     with_timeout "$left" bash -c "pytest_by_folder $(printf '%s' "$tests" | tr '\n' ' ')" > "$log" 2>&1
     rc=$?
     took=$(( $(date +%s) - start ))
+    moved=$(contract_moved "$contract_at")
+    if [ -n "$moved" ]; then
+      echo "SKIP quick: $moved"
+      owe "$tests"
+      rm -f "${log:?}"
+      finish 0
+    fi
     summary=$(grep -E '[0-9]+ (passed|failed)' "$log" | tail -1 | sed -E 's/=+//g; s/^ +//; s/ +$//')
     case "$rc" in
       0|5) echo "PASS quick (${took}s, $count test files)${summary:+: $summary}"; remember; rc=0 ;;
@@ -715,8 +929,24 @@ case "$MODE" in
     finish "$rc" ;;
   changed)
     unset NAMED_TESTS
+    WORDS_TESTS=""
     plan_from <<< "$(changed_paths | gates_for)"
     gates=$PLAN
+    settle_tier
+    case "$TIER" in
+      # Words: the tests that name the changed files, the docs tests among them, in place of the mapped gates.
+      words)
+        WORDS_TESTS=$(changed_paths | quick_tests | tr '\n' ' ')
+        WORDS_TESTS=${WORDS_TESTS% }
+        unset NAMED_TESTS
+        gates=${WORDS_TESTS:+words} ;;
+      # Full: the suite as well, which holds every named test.
+      full)
+        case " $gates " in
+          *" $SUITE_GATE "*) ;;
+          *) gates=$(printf '%s' " $gates " | sed 's/ named / /g; s/^ *//; s/ *$//'); gates="${gates:+$gates }$SUITE_GATE"; NAMED_TESTS="" ;;
+        esac ;;
+    esac
     owed=$(owed_tests)
     unnamed=$(changed_paths | unnamed_sources)
     if [ -n "$unnamed" ]; then
@@ -732,8 +962,9 @@ case "$MODE" in
       if [ -n "$(pin_holders)" ]; then pins=pins; elif [ -n "$PINS_EXPECTED" ]; then pins_none=1; fi
     fi
     if [ -n "$PLAN_ONLY" ]; then
+      echo "tier: $TIER"
       echo "gates: ${gates:-none}"
-      echo "named: ${NAMED_TESTS:-none}"
+      echo "named: ${NAMED_TESTS:-none}${WORDS_TESTS:+ (words: $WORDS_TESTS)}"
       echo "owed: $(printf '%s' "$owed" | tr '\n' ' ')"
       echo "pins: ${pins:-none}"
       echo "unnamed: $(printf '%s' "$unnamed" | tr '\n' ' ')"
@@ -752,21 +983,30 @@ case "$MODE" in
       exit 0
     fi
     # A plan_from that sets NAMED_TESTS keys on it, even empty, as its green runs were keyed.
-    key=$(state_key "$gates${NAMED_TESTS+ $NAMED_TESTS}")
+    key=$(state_key "$gates${NAMED_TESTS+ $NAMED_TESTS}${WORDS_TESTS:+ $WORDS_TESTS}")
     green=0
     if [ -n "$gates" ] && [ -f "$GREEN" ] && grep -qxF "$key" "$GREEN"; then
       echo "PASS $gates: unchanged since its last green run"
       green=1
       [ -z "$owed" ] && [ -z "$pins" ] && exit 0
     fi
-    take_lock || { echo "SKIP ${gates:-owed}: another gate run holds this repository's lock"; exit 3; }
+    choose_lock
+    take_lock || { echo "SKIP ${gates:-owed}: another gate run holds $LOCK_WORDS"; exit 3; }
+    run_temp
+    contract_at=$(contract_state)
     rc=0
     if [ -n "$gates" ] && [ "$green" -eq 0 ]; then
       # shellcheck disable=SC2086
       run_gates $gates
       rc=$?
+      moved=$(contract_moved "$contract_at")
+      if [ -n "$moved" ]; then
+        echo "SKIP changed: $moved"
+        [ "$rc" -eq 0 ] && rc=3
+      fi
       if [ "$rc" -eq 0 ]; then
-        { tail -49 "$GREEN" 2> /dev/null; echo "$key"; } > "$GREEN.tmp" && mv "$GREEN.tmp" "$GREEN"
+        # Its own temp name: another worktree's run may be writing the cache at the same moment.
+        tmp=$(mktemp "$GREEN.XXXXXX") && { tail -49 "$GREEN" 2> /dev/null; echo "$key"; } > "$tmp" && mv "$tmp" "$GREEN"
       fi
     fi
     # What the quick check skipped is run itself, unless the suite gate covered it: another gate may not hold it.
@@ -883,7 +1123,23 @@ case "$MODE" in
     done < <(pins_declared "$(pins_file "$PWD")")
     [ -n "$ONLY" ] && files=" $ONLY"
     [ -n "$files" ] || { echo "SKIP pins $(basename "$PWD"): it holds none on $TARGET"; exit 3; }
-    take_lock || { echo "SKIP pins $(basename "$PWD"): another gate run holds its lock"; exit 3; }
+    # Pins take seconds: a busy holder is waited for, by its lock folder and pid, up to the run's budget or
+    # KHAOS_PINS_WAIT seconds (120), whichever is less.
+    waited=$(date +%s)
+    wait_for=${KHAOS_PINS_WAIT:-120}
+    [ "$BUDGET" -gt 0 ] && [ "$BUDGET" -lt "$wait_for" ] && wait_for=$BUDGET
+    until take_lock; do
+      if [ $(( $(date +%s) - waited )) -ge "$wait_for" ]; then
+        echo "SKIP pins $(basename "$PWD"): another gate run holds its lock"
+        exit 3
+      fi
+      sleep 2
+    done
+    if [ "$BUDGET" -gt 0 ]; then
+      BUDGET=$(( BUDGET - ($(date +%s) - waited) ))
+      [ "$BUDGET" -lt 1 ] && BUDGET=1
+    fi
+    run_temp
     # Every pin must be able to look, and looks at the workspace of the checkout it is run for.
     QUICK_PYTEST="KHAOS_WORKSPACE=$(printf %q "$WORKSPACE") KHAOS_REQUIRE_SIBLINGS=1 $QUICK_PYTEST$drop"
     export QUICK_PYTEST
@@ -906,6 +1162,10 @@ case "$MODE" in
       fi
     done
     exit "$rc" ;;
+  tier_floor)
+    # The least tier a change needs, as "<tier> <why>": this checkout's change, or the commits RANGE names.
+    tier_floor
+    exit 0 ;;
   names)
     [ ${#NAMES[@]} -eq 0 ] && { usage; exit 2; }
     expanded=()
@@ -917,9 +1177,17 @@ case "$MODE" in
       [ "$g" = pins ] || gate_cmd "$g" > /dev/null || { echo "no gate named $g"; usage; exit 2; }
     done
     contract_note
-    take_lock || { echo "another gate run holds this repository's lock"; exit 3; }
+    choose_lock
+    take_lock || { echo "another gate run holds $LOCK_WORDS"; exit 3; }
+    run_temp
+    contract_at=$(contract_state)
     run_gates "${NAMES[@]}"
     rc=$?
+    moved=$(contract_moved "$contract_at")
+    if [ -n "$moved" ]; then
+      echo "SKIP ${NAMES[*]}: $moved"
+      [ "$rc" -eq 0 ] && rc=3
+    fi
     [ "$rc" -eq 0 ] && case " ${NAMES[*]} " in *" $SUITE_GATE "*) rm -f "${OWED:?}" ;; esac
     exit "$rc" ;;
 esac
