@@ -427,6 +427,11 @@ def change_folder(args, state):
             targets.append(arg)
     reached = expand(targets[0], state["vars"]) if targets else ["~"]
     target = reached[0]
+    if GLOB.search(target) and len(reached) == 1:
+        # A glob is matched against what is there, for the contract rule; the shell's own folder is then unknown.
+        state["cwds"] = [each for each in step_into(state["cwd"], target) if each] or None
+        state["cwd"] = None
+        return
     # A protected name counts in any value the target may take, even where the rest of it cannot be followed.
     if any(named(text) for text in reached):
         state["inside"] = True

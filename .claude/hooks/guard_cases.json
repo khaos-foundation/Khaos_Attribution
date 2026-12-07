@@ -484,5 +484,8 @@
  {"contract": "Contract", "pin": "Room/contract.py", "cwd": "{ROOT}", "bash": "for r in Sibling Contract; do cd {ROOT}/$r && git pull -q --ff-only; done", "expect": "refused", "note": "a loop's cd reaches the contract"},
  {"contract": "Contract", "pin": "Room/contract.py", "cwd": "{ROOT}", "bash": "for r in Con*; do git -C $r pull -q; done", "expect": "refused", "note": "a glob reaches it"},
  {"contract": "Contract", "pin": "Room/contract.py", "cwd": "{ROOT}", "bash": "git -C Con* pull -q", "expect": "refused"},
- {"contract": "Contract", "pin": "Room/contract.py", "cwd": "{ROOT}", "bash": "for r in Sibling Loose; do cd {ROOT}/$r && git pull -q --ff-only; done", "expect": "allowed"}
+ {"contract": "Contract", "pin": "Room/contract.py", "cwd": "{ROOT}", "bash": "for r in Sibling Loose; do cd {ROOT}/$r && git pull -q --ff-only; done", "expect": "allowed"},
+ {"contract": "Contract", "pin": "Room/contract.py", "cwd": "{ROOT}", "bash": "cd Con* && git pull -q", "expect": "refused", "note": "a cd glob reaches it"},
+ {"contract": "Contract", "pin": "Room/contract.py", "cwd": "{ROOT}", "bash": "for r in Con*; do cd {ROOT}/$r && git pull -q; done", "expect": "refused"},
+ {"contract": "Contract", "pin": "Room/contract.py", "cwd": "{ROOT}", "bash": "cd Sib* && git pull -q", "expect": "allowed"}
 ]
