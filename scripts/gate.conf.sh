@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2034
 # This repository's own part of scripts/gate.sh, which sources it: its gates, the commands they run and what a change
 # maps to. Every name here has a default in gate.sh; GATE_CORE is gate.sh's blob, which the suite holds it to.
-GATE_CORE=76149c8303d90a3b55b59df22c687b52a0d1e08c
+GATE_CORE=be0bb707155353c3853b016ead1e527d55ec879d
 
 ALL_GATES="pytest"
 # The suite runs on several workers when pytest-xdist is in the venv: gate.sh chooses how many (suite_workers).

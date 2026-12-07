@@ -358,8 +358,9 @@ choose_lock() {
   fi
 }
 
-# "<workers> <why>" for a gate in XDIST_GATES: 1 (one process) without pytest-xdist in the venv; else every core
-# when no other gate on this machine holds a live lock, half of them when one does; KHAOS_GATE_WORKERS sets it.
+# "<workers> <why>" for a gate in XDIST_GATES: 1 (one process) without pytest-xdist in the venv; else every
+# performance core when no other gate on this machine holds a live lock, half of them when one does, so two gates
+# together stay within the machine (more fails tests that time themselves); KHAOS_GATE_WORKERS sets it.
 suite_workers() {
   local cores others=0 lock pid made parent held=""
   case "${KHAOS_GATE_WORKERS:-}" in
@@ -368,7 +369,9 @@ suite_workers() {
     *) echo "$KHAOS_GATE_WORKERS set by KHAOS_GATE_WORKERS"; return ;;
   esac
   "$VENV/python" -c 'import xdist' > /dev/null 2>&1 || { echo "1 pytest-xdist is not in this venv"; return; }
-  cores=$(getconf _NPROCESSORS_ONLN 2> /dev/null || nproc 2> /dev/null || echo 1)
+  # Apple silicon names its performance cores; elsewhere every core counts.
+  cores=$(sysctl -n hw.perflevel0.logicalcpu 2> /dev/null || getconf _NPROCESSORS_ONLN 2> /dev/null || nproc 2> /dev/null ||
+    echo 1)
   [ -n "$HELD_LOCK" ] && held=$(cd "$HELD_LOCK" 2> /dev/null && pwd -P)
   parent=$(main_checkout) && parent=$(dirname "$parent")
   # The four repositories beside this one, each with its worktrees: a lock whose pid is gone is no gate.
@@ -385,9 +388,9 @@ suite_workers() {
     others=$(( others + 1 ))
   done
   if [ "$others" -eq 0 ]; then
-    echo "$cores every core of $cores, no other gate running"
+    echo "$cores every performance core, no other gate running"
   else
-    echo "$(( (cores + 1) / 2 )) half of $cores cores, $others other gate(s) running"
+    echo "$(( (cores + 1) / 2 )) half of $cores performance cores, $others other gate(s) running"
   fi
 }
 
