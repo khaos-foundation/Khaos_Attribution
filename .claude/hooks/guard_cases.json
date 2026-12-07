@@ -487,5 +487,8 @@
  {"contract": "Contract", "pin": "Room/contract.py", "cwd": "{ROOT}", "bash": "for r in Sibling Loose; do cd {ROOT}/$r && git pull -q --ff-only; done", "expect": "allowed"},
  {"contract": "Contract", "pin": "Room/contract.py", "cwd": "{ROOT}", "bash": "cd Con* && git pull -q", "expect": "refused", "note": "a cd glob reaches it"},
  {"contract": "Contract", "pin": "Room/contract.py", "cwd": "{ROOT}", "bash": "for r in Con*; do cd {ROOT}/$r && git pull -q; done", "expect": "refused"},
- {"contract": "Contract", "pin": "Room/contract.py", "cwd": "{ROOT}", "bash": "cd Sib* && git pull -q", "expect": "allowed"}
+ {"contract": "Contract", "pin": "Room/contract.py", "cwd": "{ROOT}", "bash": "cd Sib* && git pull -q", "expect": "allowed"},
+ {"group": "a cd to a glob is still judged as the folder it names"},
+ {"bash": "cd data/artists/b* && rm -f *.wav", "cwd": "{REPO}", "expect": "refused"},
+ {"bash": "cd outputs/2026* && rm -rf takes", "cwd": "{REPO}", "expect": "refused"}
 ]

@@ -427,11 +427,6 @@ def change_folder(args, state):
             targets.append(arg)
     reached = expand(targets[0], state["vars"]) if targets else ["~"]
     target = reached[0]
-    if GLOB.search(target) and len(reached) == 1:
-        # A glob is matched against what is there, for the contract rule; the shell's own folder is then unknown.
-        state["cwds"] = [each for each in step_into(state["cwd"], target) if each] or None
-        state["cwd"] = None
-        return
     # A protected name counts in any value the target may take, even where the rest of it cannot be followed.
     if any(named(text) for text in reached):
         state["inside"] = True
@@ -446,12 +441,16 @@ def change_folder(args, state):
         state["inside"] = False
     if os.path.isabs(target) or state["cwd"] is not None:
         state["cwd"] = os.path.normpath(os.path.join(state["cwd"] or "/", target))
+        if GLOB.search(target):
+            # The folders a glob reaches, for the contract rule only: every other rule reads the folder as written.
+            import glob  # noqa: PLC0415
+            state["cwds"] = sorted(glob.glob(state["cwd"]))[:GLOB_FOLDERS] or None
 
 
 def git_folders(before, state):
     """The folders a git command runs in: the shell's (or each a loop's cd may reach), then each -C on it; None where
     the guard cannot follow one."""
-    folders, j = [state["cwd"]] if state["cwd"] is not None else (state.get("cwds") or [None]), 0
+    folders, j = state.get("cwds") or [state["cwd"]], 0
     while j < len(before):
         if before[j] == "-C" and j + 1 < len(before):
             values = expand(before[j + 1], state["vars"])
