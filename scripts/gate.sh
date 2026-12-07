@@ -51,6 +51,7 @@ VENV=.venv/bin
   SIBLING_PINS=       # the tests here that read another repository, read as text by pins_declared
   GATE_CORE=          # the git blob of this file, which this repository's suite holds it to
   FULL_PATHS=         # globs whose change is full tier here, besides CORE_FULL_PATHS; a conf only adds to them
+  XDIST_GATES=        # the gates whose pytest command ends where `-n <workers>` may follow (suite_workers)
 }
 # A conf's gate commands and its changed-path mapping; plan_from turns the mapping's lines into PLAN.
 gate_cmd() { return 1; }
@@ -354,6 +355,39 @@ choose_lock() {
     LOCK_WORDS="this worktree's lock"
   elif [ -n "$IS_WORKTREE" ]; then
     echo "NOTE lock: this repository's, since $why"
+  fi
+}
+
+# "<workers> <why>" for a gate in XDIST_GATES: 1 (one process) without pytest-xdist in the venv; else every core
+# when no other gate on this machine holds a live lock, half of them when one does; KHAOS_GATE_WORKERS sets it.
+suite_workers() {
+  local cores others=0 lock pid made parent held=""
+  case "${KHAOS_GATE_WORKERS:-}" in
+    '') ;;
+    *[!0-9]*) echo "1 KHAOS_GATE_WORKERS=$KHAOS_GATE_WORKERS is not a number"; return ;;
+    *) echo "$KHAOS_GATE_WORKERS set by KHAOS_GATE_WORKERS"; return ;;
+  esac
+  "$VENV/python" -c 'import xdist' > /dev/null 2>&1 || { echo "1 pytest-xdist is not in this venv"; return; }
+  cores=$(getconf _NPROCESSORS_ONLN 2> /dev/null || nproc 2> /dev/null || echo 1)
+  [ -n "$HELD_LOCK" ] && held=$(cd "$HELD_LOCK" 2> /dev/null && pwd -P)
+  parent=$(main_checkout) && parent=$(dirname "$parent")
+  # The four repositories beside this one, each with its worktrees: a lock whose pid is gone is no gate.
+  for lock in "$parent"/*/.git/khaos-gate.lock "$parent"/*/.git/worktrees/*/khaos-gate.lock; do
+    [ -d "$lock" ] || continue
+    [ "$(cd "$lock" 2> /dev/null && pwd -P)" = "$held" ] && continue
+    pid=$(cat "$lock/pid" 2> /dev/null)
+    if [ -n "$pid" ]; then
+      kill -0 "$pid" 2> /dev/null || continue
+    else
+      made=$(stat -c %Y "$lock" 2> /dev/null || stat -f %m "$lock" 2> /dev/null || echo 0)
+      [ $(( $(date +%s) - made )) -lt 10 ] || continue
+    fi
+    others=$(( others + 1 ))
+  done
+  if [ "$others" -eq 0 ]; then
+    echo "$cores every core of $cores, no other gate running"
+  else
+    echo "$(( (cores + 1) / 2 )) half of $cores cores, $others other gate(s) running"
   fi
 }
 
@@ -730,7 +764,7 @@ red_before() {
 }
 
 run_gates() {
-  local failed=0 skipped=0 start left cmd log rc g
+  local failed=0 skipped=0 start left cmd log rc g workers
   local deadline=$(( $(date +%s) + BUDGET ))
   for g in "$@"; do
     left=0
@@ -742,6 +776,13 @@ run_gates() {
       pins) cmd="bash $(printf %q "$SELF") --pins" ;;
       words) cmd="pytest_by_folder $WORDS_TESTS" ;;
       *) cmd=$(gate_cmd "$g") ;;
+    esac
+    case " $XDIST_GATES " in
+      *" $g "*)
+        workers=$(suite_workers)
+        echo "NOTE workers ${workers%% *}: ${workers#* }"
+        [ "${workers%% *}" -gt 1 ] 2> /dev/null && cmd="$cmd -n ${workers%% *}"
+        ;;
     esac
     echo "== gate $g: $cmd"
     log=$(mktemp)

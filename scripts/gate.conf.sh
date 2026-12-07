@@ -1,9 +1,12 @@
 # shellcheck shell=bash disable=SC2034
 # This repository's own part of scripts/gate.sh, which sources it: its gates, the commands they run and what a change
 # maps to. Every name here has a default in gate.sh; GATE_CORE is gate.sh's blob, which the suite holds it to.
-GATE_CORE=8c12fc55ebe183a21990ce59446b1bd0f1450c03
+GATE_CORE=76149c8303d90a3b55b59df22c687b52a0d1e08c
 
 ALL_GATES="pytest"
+# The suite runs on several workers when pytest-xdist is in the venv: gate.sh chooses how many (suite_workers).
+# pyproject.toml does not ask for it yet, so the suite stays in one process until a release adds it.
+XDIST_GATES="pytest"
 # Named only, never in all, --changed or --quick: the release needs it, and a machine without torch must not go red.
 OTHER_GATES="torch"
 # Python files under src/ and scripts/ that no test can name yet: exact paths only, and the list only shrinks
