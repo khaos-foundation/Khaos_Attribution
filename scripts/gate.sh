@@ -359,16 +359,18 @@ choose_lock() {
 }
 
 # "<workers> <why>" for a gate in XDIST_GATES: 1 (one process) without pytest-xdist in the venv; else every
-# performance core when no other gate on this machine holds a live lock, half of them when one does, so two gates
-# together stay within the machine (more fails tests that time themselves); KHAOS_GATE_WORKERS sets it.
+# performance core when no other gate on this machine holds a live lock, an even share of them when others do (half
+# beside one), so gates together stay within the machine (more fails tests that time themselves); KHAOS_GATE_WORKERS
+# sets the number, which still needs pytest-xdist.
 suite_workers() {
   local cores others=0 lock pid made parent held=""
   case "${KHAOS_GATE_WORKERS:-}" in
     '') ;;
     *[!0-9]*) echo "1 KHAOS_GATE_WORKERS=$KHAOS_GATE_WORKERS is not a number"; return ;;
-    *) echo "$KHAOS_GATE_WORKERS set by KHAOS_GATE_WORKERS"; return ;;
+    0 | 1) echo "1 set by KHAOS_GATE_WORKERS"; return ;;
   esac
   "$VENV/python" -c 'import xdist' > /dev/null 2>&1 || { echo "1 pytest-xdist is not in this venv"; return; }
+  [ -n "${KHAOS_GATE_WORKERS:-}" ] && { echo "$KHAOS_GATE_WORKERS set by KHAOS_GATE_WORKERS"; return; }
   # Apple silicon names its performance cores; elsewhere every core counts.
   cores=$(sysctl -n hw.perflevel0.logicalcpu 2> /dev/null || getconf _NPROCESSORS_ONLN 2> /dev/null || nproc 2> /dev/null ||
     echo 1)
@@ -390,7 +392,7 @@ suite_workers() {
   if [ "$others" -eq 0 ]; then
     echo "$cores every performance core, no other gate running"
   else
-    echo "$(( (cores + 1) / 2 )) half of $cores performance cores, $others other gate(s) running"
+    echo "$(( (cores + others) / (others + 1) )) a share of $cores performance cores, $others other gate(s) running"
   fi
 }
 

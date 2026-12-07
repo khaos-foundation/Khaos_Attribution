@@ -431,8 +431,11 @@ def change_folder(args, state):
     if any(named(text) for text in reached):
         state["inside"] = True
     if "$" in target or target == "-" or len(reached) > 1:
+        # Each folder a loop's cd may reach, for the contract rule: the shell's own folder is then unknown.
+        state["cwds"] = [each for text in reached for each in step_into(state["cwd"], text) if each] or None
         state["cwd"] = None
         return
+    state["cwds"] = None
     target = native(os.path.expanduser(target))
     if os.path.isabs(target) and not named(target):
         state["inside"] = False
@@ -441,23 +444,31 @@ def change_folder(args, state):
 
 
 def git_folders(before, state):
-    """The folders a git command runs in: the shell's, then each -C on it; None where the guard cannot follow one."""
-    folders, j = [state["cwd"]], 0
+    """The folders a git command runs in: the shell's (or each a loop's cd may reach), then each -C on it; None where
+    the guard cannot follow one."""
+    folders, j = [state["cwd"]] if state["cwd"] is not None else (state.get("cwds") or [None]), 0
     while j < len(before):
         if before[j] == "-C" and j + 1 < len(before):
             values = expand(before[j + 1], state["vars"])
-            folders = [step_into(folder, value) for folder in folders for value in values][:EXPANSIONS]
+            folders = [each for folder in folders for value in values for each in step_into(folder, value)]
+            folders = folders[:EXPANSIONS]
         j += 2 if before[j] in GIT_VALUE_OPTIONS else 1
     return folders
 
 
 def step_into(folder, value):
+    """The folders `value` names from `folder`: a glob is matched against what is there; None where it cannot be."""
     value = native(os.path.expanduser(value))
     if "$" in value:
-        return None
-    if os.path.isabs(value):
-        return os.path.normpath(value)
-    return None if folder is None else os.path.normpath(os.path.join(folder, value))
+        return [None]
+    full = os.path.normpath(value if os.path.isabs(value) else os.path.join(folder, value)) if (
+        os.path.isabs(value) or folder is not None) else None
+    if full is None:
+        return [None]
+    if GLOB.search(value):
+        import glob  # noqa: PLC0415
+        return sorted(glob.glob(full))[:GLOB_FOLDERS] or [full]
+    return [full]
 
 
 def contract_move(before, rest, state):
