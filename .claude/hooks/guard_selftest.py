@@ -13,7 +13,7 @@ import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # A row with its own root, its own named folders or the sibling flag is judged as it says, not as a launcher runs.
-OWN_ROOT = ("siblings", "root", "repos")
+OWN_ROOT = ("siblings", "root", "repos", "contract")
 # Every case through the launcher would take minutes: the rows that are not JSON, and every thirtieth of the others.
 SPREAD = 30
 # The rows Windows reads differently: a backslash kept by quotes divides a path there.
@@ -62,7 +62,8 @@ def build(top, name="repo", extra=()):
                os.path.join(holder, "outputs"), scratch, os.path.join(root, "Bare", ".git"),
                os.path.join(root, "Bare", "src"), os.path.join(root, "Notes", "x", "artists"),
                os.path.join(root, "Notes", "run_logs"), os.path.join(ws, ".git"), os.path.join(ws, "Inner", "data"),
-               os.path.join(ws, "Inner", "src"), ws_worktree]
+               os.path.join(ws, "Inner", "src"), ws_worktree, os.path.join(root, "Contract", ".git"),
+               os.path.join(root, "Room")]
     for folder in folders + [os.path.join(root, *path.split("/")) for path in extra]:
         os.makedirs(folder)
     for number in range(300):
@@ -73,6 +74,9 @@ def build(top, name="repo", extra=()):
                          (relative, "../../../../.git/worktrees/rel")):
         with open(os.path.join(tree, ".git"), "w", encoding="utf-8") as link:
             link.write("gitdir: " + gitdir + "\n")
+    # The version the rooms pin, as the Workshop's src/common/contract.py writes it.
+    with open(os.path.join(root, "Room", "contract.py"), "w", encoding="utf-8") as pin:
+        pin.write('CONTRACT_VERSION = "1.2.3"\n')
     return {"{ROOT}": root, "{NAME}": name, "{REPO}": repo, "{WORKTREE}": worktree, "{HOLDER}": holder,
             "{SCRATCH}": scratch, "{BARE}": os.path.join(root, "Bare"), "{WS}": ws, "{WS_WORKTREE}": ws_worktree,
             "{RELATIVE_WORKTREE}": relative}
@@ -118,6 +122,9 @@ def judge(guard, case, places, root, names=(), form=written):
     call = tool_call(case, places, form)
     if case.get("siblings"):
         return guard.verdict(call, fill(case.get("root", "{REPO}"), places), (), True)
+    if "contract" in case:
+        return guard.verdict(call, fill(case.get("root", "{ROOT}"), places), case.get("repos", ()), False,
+                             case["contract"], case.get("pin"))
     if "root" in case or "repos" in case:
         return guard.verdict(call, fill(case.get("root", "{ROOT}"), places), case.get("repos", ()))
     return guard.verdict(call, root, names)

@@ -22,6 +22,10 @@ HARMLESS = ("echo", "printf", "cat", "grep", "egrep", "fgrep", "rg", "sed", "ls"
 # Commands that never run what a pipe hands them, though their own words may not be harmless.
 READERS = HARMLESS + ("git", "awk", "tee", "jq")
 KEYWORDS = ("if", "then", "elif", "else", "do", "while", "until", "!", "{", "export", "local", "declare", "readonly")
+# What moves a checkout's HEAD or its files, and the words a switch or checkout to a tag may carry besides the tag.
+CONTRACT_MOVERS = ("pull", "merge", "rebase", "reset", "switch", "checkout", "commit", "cherry-pick", "revert", "am",
+                   "restore", "stash")
+TAG_OPTIONS = ("--detach", "-d", "-q", "--quiet")
 GIT_VALUE_OPTIONS = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env")
 RSYNC_VALUE_OPTIONS = ("--exclude", "--include", "--filter", "-f", "-e", "--rsh", "--files-from", "--exclude-from",
                        "--include-from")
@@ -68,6 +72,10 @@ LIMIT_SECONDS = 8
 
 class Refuse(Exception):
     pass
+
+
+class ContractRefuse(Refuse):
+    """A refusal of the contract rule, said as it is: it is not about artist material."""
 
 
 def native(path):
@@ -423,13 +431,74 @@ def change_folder(args, state):
     if any(named(text) for text in reached):
         state["inside"] = True
     if "$" in target or target == "-" or len(reached) > 1:
+        # Each folder a loop's cd may reach, for the contract rule: the shell's own folder is then unknown.
+        state["cwds"] = [each for text in reached for each in step_into(state["cwd"], text) if each] or None
         state["cwd"] = None
         return
+    state["cwds"] = None
     target = native(os.path.expanduser(target))
     if os.path.isabs(target) and not named(target):
         state["inside"] = False
     if os.path.isabs(target) or state["cwd"] is not None:
         state["cwd"] = os.path.normpath(os.path.join(state["cwd"] or "/", target))
+        if GLOB.search(target):
+            # The folders a glob reaches, for the contract rule only: every other rule reads the folder as written.
+            import glob  # noqa: PLC0415
+            state["cwds"] = sorted(glob.glob(state["cwd"]))[:GLOB_FOLDERS] or None
+
+
+def git_folders(before, state):
+    """The folders a git command runs in: the shell's (or each a loop's cd may reach), then each -C on it; None where
+    the guard cannot follow one."""
+    folders, j = state.get("cwds") or [state["cwd"]], 0
+    while j < len(before):
+        if before[j] == "-C" and j + 1 < len(before):
+            values = expand(before[j + 1], state["vars"])
+            folders = [each for folder in folders for value in values for each in step_into(folder, value)]
+            folders = folders[:EXPANSIONS]
+        j += 2 if before[j] in GIT_VALUE_OPTIONS else 1
+    return folders
+
+
+def step_into(folder, value):
+    """The folders `value` names from `folder`: a glob is matched against what is there; None where it cannot be."""
+    value = native(os.path.expanduser(value))
+    if "$" in value:
+        return [None]
+    full = os.path.normpath(value if os.path.isabs(value) else os.path.join(folder, value)) if (
+        os.path.isabs(value) or folder is not None) else None
+    if full is None:
+        return [None]
+    if GLOB.search(value):
+        import glob  # noqa: PLC0415
+        return sorted(glob.glob(full))[:GLOB_FOLDERS] or [full]
+    return [full]
+
+
+def contract_move(before, rest, state):
+    """Refuse a git command that would move the shared contract checkout off the tag the rooms pin: a pull, merge,
+    commit, reset, rebase, or a switch or checkout to anything but that tag. Its tabs, under .claude/worktrees, are
+    their own."""
+    contract = state.get("contract")
+    if not contract or not rest or rest[0] not in CONTRACT_MOVERS:
+        return
+    target = [arg for arg in rest[1:] if arg not in TAG_OPTIONS]
+    if rest[0] in ("switch", "checkout") and len(target) == 1:
+        tag = re.sub(r"^(?:refs/)?tags/", "", target[0])
+        pinned = tag == "v" + contract["pin"] if contract["pin"] else bool(re.fullmatch(r"v\d+\.\d+\.\d+", tag))
+        if pinned:
+            return
+    for folder in git_folders(before, state):
+        if folder is None:
+            continue
+        for full in {folder, os.path.realpath(folder)}:
+            for home in contract["homes"]:
+                if (os.path.normcase(full) == os.path.normcase(home) or under(full, home)) and not under(
+                        full, os.path.join(home, ".claude", "worktrees")):
+                    raise ContractRefuse(
+                        "git " + rest[0] + " would move the shared contract checkout " + home + ", which stays on "
+                        + ("the tag the rooms pin, v" + contract["pin"] if contract["pin"] else "a release tag")
+                        + "; work on the contract in a worktree of its own, under its .claude/worktrees/")
 
 
 def git(args, state, fed, feed):
@@ -438,6 +507,7 @@ def git(args, state, fed, feed):
         step = 2 if args[i] in GIT_VALUE_OPTIONS else 1
         before += args[i:i + step]
         i += step
+    contract_move(before, args[i:], state)
     if args[i:i + 1] != ["clean"]:
         return
     rest = args[i + 1:]
@@ -813,19 +883,21 @@ def line_parts(cmd, depth, folders):
     return words, finds
 
 
-def judge_bash(cmd, cwd, bases):
+def judge_bash(cmd, cwd, bases, contract=None):
     cwd = native(cwd)
     try:
         inside = any(protected_under(os.path.join(full, "x"), bases) for full in {cwd, os.path.realpath(cwd)})
         tally = {"placed": 0, "void": False}
         judge(cmd, {"cwd": cwd, "inside": bool(inside), "vars": {}, "text": cmd, "tally": tally, "words": [],
-                    "finds": []}, 0)
+                    "finds": [], "contract": contract}, 0)
         # The floor: a removing word the guard could not place, on a line that holds a protected path.
         if code_path(cmd) and occurrences(cmd) > (0 if tally["void"] else tally["placed"]):
             raise Refuse("the line holds a removing word the guard cannot place, and a data/, artists/ or outputs/ "
                          "path")
     except RecursionError:
         raise Refuse("the command is nested too deep to read")
+    except ContractRefuse:
+        raise
     except Refuse as refusal:
         raise Refuse(str(refusal) + "; artist material is never removed from a session")
     except Exception:
@@ -844,7 +916,30 @@ def guarded(root, repos):
     return sorted(set(homes) | {os.path.realpath(home) for home in homes})
 
 
-def verdict(call, root, repos=(), siblings_read_only=False):
+def contract_place(root, contract, pin):
+    """The shared contract checkout `contract` (a path from the root, or from its main checkout when the root is a
+    worktree) and the version the rooms pin, read from `pin` beside it; None when there is none."""
+    if not contract:
+        return None
+    tops = [root] + [main for main in [main_checkout(root)] if main]
+    homes = sorted({os.path.normpath(os.path.join(top, native(contract))) for top in tops
+                    if os.path.isdir(os.path.join(top, native(contract), ".git"))})
+    if not homes:
+        return None
+    version = None
+    for top in tops if pin else ():
+        try:
+            with open(os.path.join(top, native(pin)), encoding="utf-8") as source:
+                found = re.search(r'^CONTRACT_VERSION\s*=\s*"([^"]+)"', source.read(), re.M)
+        except OSError:
+            continue
+        if found:
+            version = found.group(1)
+            break
+    return {"homes": homes + [os.path.realpath(home) for home in homes], "pin": version}
+
+
+def verdict(call, root, repos=(), siblings_read_only=False, contract=None, pin=None):
     """Why a tool call (the hook's JSON, parsed) is refused, or None. No `repos`: the root is the repository."""
     root = os.path.abspath(native(root))
     try:
@@ -861,7 +956,7 @@ def verdict(call, root, repos=(), siblings_read_only=False):
     try:
         bases = guarded(root, repos)
         if tool == "Bash":
-            judge_bash(target, cwd, bases)
+            judge_bash(target, cwd, bases, contract_place(root, contract, pin))
         elif target:
             # With none of them there, the edit rule would guard nothing, so nothing is let through unjudged.
             if not bases:
@@ -901,7 +996,9 @@ def main():
         except Exception:
             call = None
         repos = [arg for arg in sys.argv[2:] if not arg.startswith("--")]
-        why = verdict(call, sys.argv[1], repos, "--siblings-read-only" in sys.argv[2:])
+        flags = dict(arg[2:].split("=", 1) for arg in sys.argv[2:] if arg.startswith("--") and "=" in arg)
+        why = verdict(call, sys.argv[1], repos, "--siblings-read-only" in sys.argv[2:], flags.get("contract"),
+                      flags.get("pin"))
     finally:
         with ANSWER:
             ANSWERED.append(True)
