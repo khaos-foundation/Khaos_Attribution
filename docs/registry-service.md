@@ -39,7 +39,7 @@ Signed:
 | route | what it does |
 |---|---|
 | `POST /api/enrol` | an invite and a public key make an enrolled machine |
-| `POST /api/records` | a signed record gets the next serial (from 65536) and the register's countersignature; the same record again gets the same answer |
+| `POST /api/records` | a signed record gets the next serial (issued from 100000; any from 65536 is valid) and the register's countersignature; the same record again gets the same answer |
 | `POST /api/withdraw` | the publishing account withdraws its model; final |
 | `POST /api/served` | a Space says it serves a model, or no longer does; its address is kept as an https origin (http only on loopback) |
 | `POST /api/outputs` | a released piece's fingerprint (and Content Credentials manifest store, and file sha256) into the index under its model's bucket |

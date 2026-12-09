@@ -99,9 +99,10 @@ an **opaque sequential registration number issued at admission**. This
 module never derives it — not from the record hash, the model or anything
 else — and never generates, allocates, pads or reformats it: it comes in
 from the record and is set exactly as given. It is the Guild Register's
-serial for the model (from 65536), which the watermark does not carry: the
-watermark names a bucket many models share. No digit count is baked into a
-validator. The only refusal is a character the glyph table cannot set.
+serial for the model (valid from 65536, issued from 100000), which the
+watermark does not carry: the watermark names a bucket many models share. No
+digit count is baked into a validator. The only refusal is a character the
+glyph table cannot set.
 
 ### Seal punches (within the row group; punch i at x = i × 160)
 

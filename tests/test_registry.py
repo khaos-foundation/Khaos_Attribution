@@ -148,6 +148,7 @@ def test_the_real_client_speaks_http_to_a_live_register(tmp_path):
     import socket, threading, time, urllib.request
     import uvicorn
     sys.path.insert(0, "src")
+    from register_service import FIRST_ISSUED
     from register_service.app import create_app
     app = create_app({"log_enable": True, "data": tmp_path / "d", "key_file": tmp_path / "d" / "k.pem", "dev_key": True, "public_url": "http://x"})
     app.state.store.create_account("a")
@@ -169,7 +170,7 @@ def test_the_real_client_speaks_http_to_a_live_register(tmp_path):
     assert client.enrol(invite, "box")["account"] == "a"
     rec = _record(); rec["model"]["machine_key_id"] = key.key_id
     rec["model"]["watermark_payload"] = derive_payload(key.key_id, "run_1")
-    assert client.publish(R.sign_record(rec, key))["serial"] == R.FIRST_SERIAL
+    assert client.publish(R.sign_record(rec, key))["serial"] == FIRST_ISSUED
     server.should_exit = True
 
 

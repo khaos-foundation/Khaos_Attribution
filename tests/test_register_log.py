@@ -348,9 +348,9 @@ def test_the_browser_verifier_proves_the_same_mirror_and_refuses_a_changed_body_
     first, struck, pasted, tampered, wrong_key = run_page_verifier(tmp_path, [
         (_mirror(app), signed["record_sha256"], pem), (_mirror(app), signed2["record_sha256"], pem),
         (_mirror(app), json.dumps(entry), ""), (changed, leaf, pem), (_mirror(app), leaf, other)])
-    assert first[0].startswith("ok|Proved: the admit entry for No. 65536") and not any("cannot check Ed25519" in x for x in first)
+    assert first[0].startswith("ok|Proved: the admit entry for No. 100000") and not any("cannot check Ed25519" in x for x in first)
     assert any(x == "bad|Withdrawn by the account that published it: asked to" for x in struck), "an account's own withdrawal"
-    assert pasted[0].startswith("ok|Proved: the admit entry for No. 65537") and "pasted, hashed here" in pasted[1]
+    assert pasted[0].startswith("ok|Proved: the admit entry for No. 100001") and "pasted, hashed here" in pasted[1]
     assert tampered[0].startswith("bad|Not proved: the body of entry") and "does not hash to its leaf" in tampered[0]
     assert wrong_key[0].startswith("bad|Not proved: the head is signed by key")
 
@@ -365,7 +365,7 @@ def test_the_browser_verifier_rehashes_a_pasted_signed_record_as_the_command_doe
     changed["record"]["model"]["run_id"] = "another run"
     whole, refused = run_page_verifier(tmp_path, [(_mirror(app), json.dumps(signed, indent=2), pem),
                                                   (_mirror(app), json.dumps(changed), pem)])
-    assert whole[0].startswith("ok|Proved: the admit entry for No. 65536") and "rehashed here" in whole[1]
+    assert whole[0].startswith("ok|Proved: the admit entry for No. 100000") and "rehashed here" in whole[1]
     assert refused[0].startswith("bad|Not proved: the signed record's hash is not over its own record") and "50.0 as 50" in refused[0]
 
 

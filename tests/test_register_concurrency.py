@@ -10,6 +10,7 @@ pytest.importorskip("fastapi")
 pytest.importorskip("rfc8785")
 
 from khaos_attribution import registry as R  # noqa: E402
+from register_service import FIRST_ISSUED  # noqa: E402
 from register_service.store import Store, now_utc  # noqa: E402
 
 
@@ -53,7 +54,7 @@ def test_publishes_at_once_get_serials_of_their_own_and_leave_a_whole_log(tmp_pa
         by_name.setdefault(name, set()).add(serial)
     assert all(len(serials) == 1 for serials in by_name.values()), "one record, one serial, however many times it was sent"
     serials = sorted(next(iter(s)) for s in by_name.values())
-    assert serials == list(range(R.FIRST_SERIAL, R.FIRST_SERIAL + len(by_name))), "no serial twice, none skipped"
+    assert serials == list(range(FIRST_ISSUED, FIRST_ISSUED + len(by_name))), "no serial twice, none skipped"
     assert sum(1 for *_, already in answers if not already) == len(by_name)
     assert store.serials() == serials and store.log.size() == 1 + len(by_name)
     for name in by_name:

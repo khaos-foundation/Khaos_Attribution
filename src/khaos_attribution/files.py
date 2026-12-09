@@ -2,7 +2,7 @@
 
 macOS writes a ``._`` twin beside every file and folder on an exFAT or FAT drive, and removes it with its file; a plain
 listing returns the twins and a plain ``shutil.rmtree`` fails on them. Every listing here drops those leftovers but keeps
-the app's own hidden names; ``is_real_file`` is the stricter rule for what may be a track.
+the app's own hidden names; ``is_real_file`` is the stricter rule for the files the pipeline writes itself.
 """
 
 from __future__ import annotations
@@ -16,9 +16,11 @@ from pathlib import Path
 # What an operating system leaves beside a file, inside a folder it indexes, or at a drive's top (lower case).
 OS_LEFTOVER_NAMES = frozenset({"thumbs.db", "ehthumbs.db", "desktop.ini", "icon\r", "__macosx", "$recycle.bin",
                                "system volume information"})
+# Folders that hold only copies of other files' metadata, so removing one loses nothing.
+_METADATA_FOLDERS = frozenset({".appledouble", "__macosx"})
 # Hidden names, so never a track already; a listing drops them too.
-_HIDDEN_LEFTOVER_NAMES = frozenset({".ds_store", ".spotlight-v100", ".trashes", ".fseventsd", ".temporaryitems",
-                                    ".documentrevisions-v100"})
+_HIDDEN_LEFTOVER_NAMES = frozenset({".ds_store", ".appledouble", ".spotlight-v100", ".trashes", ".fseventsd",
+                                    ".temporaryitems", ".apdisk", ".localized", ".documentrevisions-v100"})
 
 
 def _base(name) -> str:
@@ -32,7 +34,8 @@ def is_os_leftover(name) -> bool:
 
 
 def is_real_file(name) -> bool:
-    """What may be a track: not an operating system's leftover and not hidden (a title opening with an ellipsis is not)."""
+    """A file the pipeline wrote itself: not an operating system's leftover and not hidden (a name opening with an
+    ellipsis is not). Which names may be a track is the room's rule."""
     base = _base(name)
     hidden = base.startswith(".") and not base.startswith("..")
     return bool(base) and not hidden and not is_os_leftover(base)
@@ -102,6 +105,30 @@ def remove_tree(path, *, missing_ok: bool = False, ignore_errors: bool = False) 
         shutil.rmtree(path, onexc=_gone_is_fine)
     else:
         shutil.rmtree(path, onerror=lambda f, p, info: _gone_is_fine(f, p, info[1]))
+
+
+def remove_leftovers(folder) -> int:
+    """Removes the leftover files below ``folder``, and the folders of metadata copies with what they hold, for a reader
+    that walks it plainly: how many went. A missing folder has none."""
+    gone = 0
+    for root, dirs, files in os.walk(folder):
+        for name in [d for d in dirs if is_os_leftover(d)]:
+            dirs.remove(name)
+            path = Path(root, name)
+            # A trash or a system folder may hold a person's files: it is passed over, never entered or emptied.
+            if name.lower() not in _METADATA_FOLDERS:
+                continue
+            if path.is_symlink():
+                path.unlink(missing_ok=True)
+            else:
+                remove_tree(path, missing_ok=True)
+            gone += 1
+        for name in files:
+            if is_os_leftover(name):
+                # A twin may go with its file before its own turn comes.
+                Path(root, name).unlink(missing_ok=True)
+                gone += 1
+    return gone
 
 
 def _ignore_leftovers(_folder, names):

@@ -17,6 +17,7 @@ from pathlib import Path
 
 from khaos_attribution.files import real_glob, remove_tree
 from khaos_attribution import translog as T
+from register_service import FIRST_ISSUED
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS log_leaves (idx INTEGER PRIMARY KEY, leaf_hash TEXT UNIQUE NOT NULL, kind TEXT NOT NULL,
@@ -416,8 +417,7 @@ class TransLog:
         """`count` serials above every one this register knows, held back for records a recovery could not see."""
         top = max(int(self.db.execute("SELECT MAX(serial) AS m FROM records").fetchone()["m"] or 0), self.max_serial(),
                   int(self.db.execute("SELECT MAX(serial) AS m FROM log_reserved").fetchone()["m"] or 0))
-        from khaos_attribution.registry import FIRST_SERIAL  # noqa: PLC0415
-        start = max(top + 1, FIRST_SERIAL)
+        start = max(top + 1, FIRST_ISSUED)
         out = list(range(start, start + count))
         for serial in out:
             self.db.execute("INSERT INTO log_reserved (serial, reason, reserved_at) VALUES (?, ?, ?)", (serial, reason, T.now_rfc3339()))

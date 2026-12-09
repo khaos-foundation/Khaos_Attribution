@@ -489,6 +489,39 @@ def test_a_checked_file_held_throughout_is_refused_plainly_kept_and_used_by_the_
     assert [s["path"] for s in rig.hub.state["seen"][asked:]].count(f"/{REPO}/resolve/{REV}/config.json") == 0
 
 
+def _held_open(monkeypatch, times):
+    """Path.open of a .part for writing refused `times` times (None: always), as Windows refuses a file another program
+    holds."""
+    real, calls = Path.open, []
+
+    def open_(self, mode="r", *a, **k):
+        if self.name.endswith(".part") and mode[0] in "aw":
+            calls.append(self.name)
+            if times is None or len(calls) <= times:
+                raise PermissionError(13, "The process cannot access the file because it is being used by another process",
+                                      str(self))
+        return real(self, mode, *a, **k)
+    monkeypatch.setattr(Path, "open", open_)
+    return calls
+
+
+def test_a_partial_file_another_program_holds_is_written_once_it_is_let_go(rig, tmp_path, monkeypatch):
+    """Opening the partial copy waits as the final rename does, so a held moment never stops the fetch."""
+    calls = _held_open(monkeypatch, 2)
+    served, _ = _fetch(rig, tmp_path / "d")
+    assert served == REV and (tmp_path / "d" / "w" / "big.bin").read_bytes() == BIG
+    assert calls[:3] == ["config.json.part"] * 3 and rig.sleeps == list(W.PLACE_WAITS[:2])
+    assert [s["path"] for s in rig.hub.state["seen"]].count(f"/{REPO}/resolve/{REV}/config.json") == 1, "held, not fetched again"
+
+
+def test_a_partial_file_held_throughout_is_refused_as_this_computers_after_the_waits(rig, tmp_path, monkeypatch):
+    _held_open(monkeypatch, None)
+    with pytest.raises(W.NotPlaced) as raised:
+        _fetch(rig, tmp_path / "d")
+    assert "could not be read or written on this computer" in str(raised.value)
+    assert rig.sleeps == list(W.PLACE_WAITS) and rig.mirror.state["seen"] == [] and not W.may_fall_back(raised.value)
+
+
 class _FullDrive:
     """A file whose writes fail as a full drive's do."""
 

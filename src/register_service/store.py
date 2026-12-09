@@ -14,7 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from khaos_attribution.registry import FIRST_SERIAL, canonical_bytes, sha256_hex
+from khaos_attribution.registry import canonical_bytes, sha256_hex
+from register_service import FIRST_ISSUED
 from register_service.translog import LogBlocked, LogOff, TransLog
 
 SCHEMA = """
@@ -232,7 +233,7 @@ class Store:
     def _next_serial(self) -> int:
         row = self.db.execute("SELECT MAX(serial) AS m FROM records").fetchone()
         # A serial the log already admitted is taken even when its row was lost to a restore.
-        return max(FIRST_SERIAL, (row["m"] or 0) + 1, self.log.max_serial() + 1, self.log.max_reserved() + 1)
+        return max(FIRST_ISSUED, (row["m"] or 0) + 1, self.log.max_serial() + 1, self.log.max_reserved() + 1)
 
     def register(self, signed: dict, machine_key_id: str, account_id: int, countersign, presented: dict | None = None) -> tuple:
         """The next serial, the countersignature and the row, as one transaction: (serial, counter, already).
@@ -425,7 +426,8 @@ class Store:
         return self.log.reserved()
 
     def unresolved_serials(self) -> list:
-        """Registered models the log holds unresolved after a recovery: not served until a warden answers."""
+        """Registered models the log holds unresolved after a recovery: a Space keeps serving them, under review, until
+        a warden answers."""
         shas = self.log.unresolved_records()
         out = []
         for i in range(0, len(shas), 500):

@@ -10,6 +10,7 @@ from khaos_attribution import weights as mirror
 
 import hashlib
 import json
+import os
 import shutil
 import sys
 import urllib.request
@@ -49,6 +50,13 @@ FLASH_ATTN_WHEEL_SHA256 = "cd1a45ebfc1731a13e55ad68e0c9ad92390ddfffba306f9222be6
 EXTRAS = ("setuptools==82.0.1", "wheel==0.48.0", "ninja==1.13.2", "psutil==7.2.2", "matplotlib==3.11.2",
           "wandb==0.31.0")
 PYTHON_VERSION = "3.11"
+# The MLX port's environment at the development Mac's versions, on which its Stable Audio 3 runs were made: its
+# installer resolves through these (UV_CONSTRAINT), so a later mlx or numpy release changes nothing new installs get.
+MLX_CONSTRAINTS = ("anyio==4.15.1", "cffi==2.1.1", "click==8.5.0", "filelock==4.2.4", "fsspec==2026.9.0", "h11==0.16.0",
+                   "hf-xet==1.7.0", "httpcore2==2.15.1", "httpx2==2.15.1", "huggingface-hub==2.2.0", "idna==3.20",
+                   "mlx==0.32.4", "mlx-metal==0.32.4", "numpy==2.4.6", "packaging==26.3", "pillow==13.0.0",
+                   "pycparser==3.11", "pyyaml==6.0.3", "safetensors==0.8.0", "sentencepiece==0.2.2", "soundfile==0.14.0",
+                   "tqdm==4.70.1", "truststore==0.10.5", "typing-extensions==4.16.0")
 # Beside the interpreter's venv: the pin and the lock an environment was built from.
 BUILD_RECORD = ".khaos-built.json"
 
@@ -215,6 +223,21 @@ def fetch_flash_attn(work: Path) -> tuple:
     return target, None
 
 
+def installer_error(stderr: str, most: int = 8) -> str:
+    """An installer's failure as whole lines: its first error line and the lines under it up to a blank one (its
+    causes), else its last lines; never a line cut part way."""
+    lines = [line.strip() for line in stderr.splitlines()]
+    first = next((i for i, line in enumerate(lines) if line.lower().startswith(("error", "×"))), None)
+    if first is None:
+        return " / ".join([line for line in lines if line][-3:]) or "no output"
+    kept = []
+    for line in lines[first:]:
+        if not line or len(kept) == most:
+            break
+        kept.append(line)
+    return " / ".join(kept)
+
+
 def environment(root: Path, runtime: str, *, check_only: bool = False) -> tuple:
     """The engine's own interpreter: (ok, note). An environment whose build record names another pin or lock is
     installed again in place; one with no record is left as it is."""
@@ -239,10 +262,16 @@ def environment(root: Path, runtime: str, *, check_only: bool = False) -> tuple:
                     return requirements_into(python)
         if check_only:
             return False, f"no MLX environment at {python}"
-        done = _run(["bash", "install.sh", "-y"], cwd=mlx, env={**host_env(), "UV": uv_path()})
+        work = root / "work"
+        work.mkdir(parents=True, exist_ok=True)
+        constraints = work / "mlx-constraints.txt"
+        constraints.write_text("\n".join(MLX_CONSTRAINTS) + "\n", encoding="utf-8")
+        # Relative to the installer's folder: uv splits UV_CONSTRAINT at spaces, and the app's own path has them.
+        pinned = {**host_env(), "UV": uv_path(), "UV_CONSTRAINT": os.path.relpath(constraints, mlx)}
+        done = _run(["bash", "install.sh", "-y"], cwd=mlx, env=pinned)
         if done.returncode != 0:
-            return False, f"the MLX installer failed: {done.stderr.strip()[-300:]}"
-        _run([uv_path(), "pip", "install", "-q", "--python", python, "safetensors"])
+            return False, f"the MLX installer failed: {installer_error(done.stderr)}"
+        _run([uv_path(), "pip", "install", "-q", "--python", python, "safetensors"], cwd=mlx, env=pinned)
         if not python.is_file():
             return False, "the MLX runtime did not install"
         ok, note = requirements_into(python)

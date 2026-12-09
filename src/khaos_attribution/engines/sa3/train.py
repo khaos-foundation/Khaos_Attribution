@@ -17,7 +17,7 @@ from khaos_attribution.engines.train import NoLossHooks
 from khaos_attribution.engines.train import adapter_file_in as _adapter_file_in
 from khaos_attribution.engines.render import RenderFailed
 from khaos_attribution.engines.sa3 import DESCRIPTOR
-from khaos_attribution.files import move, real_glob, real_rglob
+from khaos_attribution.files import move, real_glob, real_rglob, remove_leftovers
 from khaos_attribution.engines.sa3 import train_driver as TD
 from khaos_attribution.engines.sa3.render import MLX_SUBDIR, WINDOWS, find_root, python_for, runtime_for
 from khaos_attribution.engines import worker_process as W
@@ -301,6 +301,8 @@ def trainer_command(api: TrainingApi, cfg: dict, *, tensor_dir: Path, save_dir: 
     prompt_config = save_dir / "prompt_config.json"
     prompt_config.write_text(json.dumps({"use_tags": True, "tag_keys": ["prompt"], "hide_tag_names": True,
                                          "shuffle": False, "balance": {"tags": 100}}, indent=1) + "\n")
+    # The MLX trainer lists its latents plainly: on exFAT each ._ twin would count as a clip it cannot load.
+    remove_leftovers(tensor_dir / LATENTS_DIRNAME)
     # A recipe's list replaces the MLX trainer's own default, as Stability's --exclude does on CUDA.
     exclude = opts["adapter_exclude"]
     dit_exclude = [p for p in exclude if p != SECONDS_PATTERN]

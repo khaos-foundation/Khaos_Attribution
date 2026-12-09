@@ -26,8 +26,8 @@ def _published(register, n: int) -> list:
     return [client.publish(_signed(key, run_id=f"run_{i}"))["serial"] for i in range(n)]
 
 
-@pytest.mark.parametrize("path", ["/", "/models/65536", "/sitemap.xml", "/api/ledger", "/api/withdrawn", "/health",
-                                  "/api/models/65536"])
+@pytest.mark.parametrize("path", ["/", "/models/100000", "/sitemap.xml", "/api/ledger", "/api/withdrawn", "/health",
+                                  "/api/models/100000"])
 def test_every_public_read_is_bounded_per_address(register, path, monkeypatch):
     app, store, http = register
     _published(register, 1)
