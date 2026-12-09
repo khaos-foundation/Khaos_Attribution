@@ -216,9 +216,13 @@ A track's rights record names its `source`: `operator-entered`, `society-confirm
 
 ## Running the tests
 
+The suite needs the `service` and `credentials` extras as well as `test`, at the versions `uv.lock` holds (a newer `c2pa-python` reads an expired certificate differently), so take the lock's pins as constraints (this needs `uv` and `python3.12` on PATH) into the `.venv` that `scripts/gate.sh` runs:
+
 ```bash
-pip install -e ".[test]"
-pytest
+python3.12 -m venv .venv
+uv export --frozen --no-hashes --no-emit-project --extra test --extra service --extra credentials -o "${TMPDIR:-/tmp}/khaos-attribution-pins.txt"
+.venv/bin/pip install -c "${TMPDIR:-/tmp}/khaos-attribution-pins.txt" -e ".[test,service,credentials]"
+.venv/bin/python -m pytest
 ```
 
 ## Licence
