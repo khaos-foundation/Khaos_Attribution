@@ -15,7 +15,7 @@ from khaos_attribution import files as F
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 LEFTOVERS = ["._take_0.wav", "._lokr_weights.safetensors", ".DS_Store", "Thumbs.db", "desktop.ini", "__MACOSX",
-             ".Spotlight-V100", ".fseventsd", "$RECYCLE.BIN"]
+             ".Spotlight-V100", ".fseventsd", "$RECYCLE.BIN", ".AppleDouble", ".apdisk", ".localized"]
 
 
 def _seed(folder: Path) -> None:
@@ -63,6 +63,25 @@ def test_listings_drop_the_leftovers_and_keep_the_apps_hidden_names(tmp_path):
     assert walked == {".": [".removing-x", "lokr_weights.safetensors", "score.json", "take_0.wav"],
                       "sub": ["inner.wav"]}
     assert F.real_match(os.listdir(tmp_path), "*.json") == ["score.json"]
+
+
+def test_remove_leftovers_takes_the_leftover_files_and_nothing_else(tmp_path):
+    """A plain walk of the folder afterwards meets no twin, dropping or metadata folder; real files, the app's hidden
+    names, and a trash or system folder with all it holds stay; a leftover-named link goes, never what it names."""
+    _seed(tmp_path)
+    for kept in (".Trashes", "$RECYCLE.BIN"):
+        (tmp_path / kept).mkdir()
+        (tmp_path / kept / "a person's file.wav").write_bytes(b"x")
+        (tmp_path / kept / "._a person's file.wav").write_bytes(b"x")
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / ".AppleDouble").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    assert F.remove_leftovers(tmp_path) == 11
+    assert sorted(os.listdir(tmp_path)) == ["$RECYCLE.BIN", ".Trashes", ".removing-x", "elsewhere",
+                                            "lokr_weights.safetensors", "score.json", "sub", "take_0.wav"]
+    assert os.listdir(tmp_path / "sub") == ["inner.wav"]
+    for kept in (".Trashes", "$RECYCLE.BIN"):
+        assert sorted(os.listdir(tmp_path / kept)) == ["._a person's file.wav", "a person's file.wav"], "never entered"
+    assert F.remove_leftovers(tmp_path) == 0 and F.remove_leftovers(tmp_path / "gone") == 0
 
 
 def test_a_missing_folder_lists_as_the_plain_call_does(tmp_path):
@@ -147,6 +166,20 @@ def test_on_a_real_exfat_drive(exfat):
     F.remove_tree(copy)
     F.remove_tree(run)
     assert not copy.exists() and not run.exists()
+
+
+def test_remove_leftovers_on_a_real_exfat_drive(exfat):
+    """The twins macOS writes beside a latents folder's files go, so a reader listing it plainly sees each clip once."""
+    latents = exfat / "latents"
+    latents.mkdir()
+    for name in ("a.npy", "a.json", "b.npy", "b.json"):
+        (latents / name).write_bytes(b"real")
+        subprocess.run(["xattr", "-w", "com.apple.provenance", "x", str(latents / name)], capture_output=True)
+    if not any(n.startswith("._") for n in os.listdir(latents)):
+        pytest.skip("macOS wrote no ._ twins on this drive")
+    F.remove_leftovers(latents)
+    assert sorted(os.listdir(latents)) == ["a.json", "a.npy", "b.json", "b.npy"]
+    F.remove_tree(latents)
 
 
 # What may still call the plain listing and removal functions: the helper itself, and a line marked with its reason.

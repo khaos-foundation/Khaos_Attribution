@@ -124,6 +124,18 @@ def _put_in_place(part: Path, dest: Path) -> None:
             _sleep(wait)
 
 
+def _open_held(part: Path, mode: str):
+    """``part`` opened, asked again while another program holds it, as a checked copy's rename is; a full drive or a
+    missing folder is refused at once."""
+    for wait in (*PLACE_WAITS, None):
+        try:
+            return part.open(mode)
+        except OSError as exc:
+            if wait is None or exc.errno in _FULL or isinstance(exc, FileNotFoundError):
+                raise
+            _sleep(wait)
+
+
 @contextlib.contextmanager
 def _on_this_computer(where: Path):
     """Any OSError a fetch's own file steps raise becomes NotPlaced; Unserved, a URLError and so an OSError, passes."""
@@ -279,7 +291,7 @@ def _receive(answer, part: Path, have: int, size: int, progress: Callable[[str],
     """The answer's body appended to `part`: None once it ends, or why the connection broke. A failure to write here is
     this computer's, never the source's, and raises NotPlaced at once."""
     try:
-        out = part.open("ab" if have else "wb")
+        out = _open_held(part, "ab" if have else "wb")
     except OSError as exc:
         with contextlib.suppress(Exception):
             answer.close()

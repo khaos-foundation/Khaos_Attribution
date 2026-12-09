@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from khaos_attribution import registry as R  # noqa: E402
 from khaos_attribution.watermark import derive_payload  # noqa: E402
+from register_service import FIRST_ISSUED  # noqa: E402
 from register_service.app import create_app, public_view  # noqa: E402
 from register_service.store import Store  # noqa: E402
 from tests.test_registry import _record  # noqa: E402
@@ -89,22 +90,22 @@ def test_enrolment_takes_an_invite_once_and_an_unenrolled_machine_cannot_publish
         c2.enrol(code, "another")
 
 
-def test_a_record_gets_a_serial_from_65536_a_valid_countersignature_and_the_same_serial_twice(register):
+def test_a_record_gets_a_serial_from_100000_a_valid_countersignature_and_the_same_serial_twice(register):
     app, store, http = register
     key, client = _machine(register, "artist-one")
     signed = _signed(key)
     first = client.publish(signed)
-    assert first["serial"] == R.FIRST_SERIAL and first["already"] is False
+    assert first["serial"] == FIRST_ISSUED and first["already"] is False
     pem = http.get("/api/public-key").json()["public_key_pem"]
     assert R.countersignature_valid(first["countersignature"], signed["record_sha256"], pem)
     again = client.publish(signed)
-    assert again["serial"] == R.FIRST_SERIAL and again["already"] is True
+    assert again["serial"] == FIRST_ISSUED and again["already"] is True
     second = client.publish(_signed(key, published_at_utc="2026-10-11T00:00:00Z"))
-    assert second["serial"] == R.FIRST_SERIAL + 1
-    page = http.get(f"/models/{R.FIRST_SERIAL}")
-    assert page.status_code == 200 and "Register No. 65536" in page.text and "One" in page.text
-    doc = http.get(f"/api/models/{R.FIRST_SERIAL}").json()
-    assert doc["serial"] == R.FIRST_SERIAL and doc["state"] == "registered" and doc["record"]["training_set"]["tracks"][0].get("writers") is None
+    assert second["serial"] == FIRST_ISSUED + 1
+    page = http.get(f"/models/{FIRST_ISSUED}")
+    assert page.status_code == 200 and "Register No. 100000" in page.text and "One" in page.text
+    doc = http.get(f"/api/models/{FIRST_ISSUED}").json()
+    assert doc["serial"] == FIRST_ISSUED and doc["state"] == "registered" and doc["record"]["training_set"]["tracks"][0].get("writers") is None
 
 
 def test_a_record_naming_another_machine_or_signed_by_another_key_is_refused(register):
@@ -241,11 +242,11 @@ def test_sync_sets_a_refused_entry_aside_and_goes_on(register, tmp_path):
     box.append("withdraw", {"serial": 70000, "reason": "never issued", "nonce": "0123456789ab"})
     box.append("publish", _signed(key))
     done = client.sync(box)
-    assert [a["serial"] for _, a in done] == [R.FIRST_SERIAL] and not box.pending()
+    assert [a["serial"] for _, a in done] == [FIRST_ISSUED] and not box.pending()
     refused = box.refused()
     assert len(refused) == 1 and refused[0]["answer"]["status"] == 404
     assert box.drop("nothing") is False
-    eid = box.append("served", {"serial": R.FIRST_SERIAL, "space_url": "x", "state": "serving", "nonce": "0123456789ac"})
+    eid = box.append("served", {"serial": FIRST_ISSUED, "space_url": "x", "state": "serving", "nonce": "0123456789ac"})
     assert box.drop(eid) is True and not box.pending()
 
 

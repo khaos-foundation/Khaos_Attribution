@@ -56,8 +56,8 @@ DRM.
   `watermark_source: derived`). Nothing is coordinated between machines
   and nothing can run out.
 - **The Register's serial names the model.** Publishing a model gives it
-  a serial (from 65536), countersigned by the Register; the seal's ring
-  reads that serial, never the codeword.
+  a serial (valid from 65536, issued from 100000), countersigned by the
+  Register; the seal's ring reads that serial, never the codeword.
 - **Earlier schemes.** Per-output IDs and per-machine bands came before;
   the 2026-08-22 reset freed every per-output ID (`watermark_resets.json`),
   and the frozen list `legacy_watermark_ids.json` is empty. A card

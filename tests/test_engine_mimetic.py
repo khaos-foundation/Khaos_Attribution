@@ -224,3 +224,31 @@ def test_a_render_with_no_output_path_is_refused_never_written_where_the_process
     with pytest.raises(RenderFailed, match="path to write"):
         renderer.generate(RenderRequest(prompt="p", duration_seconds=5, seed=1), None, None)
     assert list(tmp_path.glob("*.wav")) == []
+
+
+def test_mimetics_environment_carries_the_cpp_runtime_and_leaves_out_torios_ffmpeg(tmp_path, monkeypatch):
+    """As Stable Audio 3's does: an existing environment gets the runtime at provision, never at a check; a fresh one
+    after its install; a runtime that cannot be carried refuses plainly."""
+    root = tmp_path / "mimetic-a0"
+    python = P.venv_python(root)
+    python.parent.mkdir(parents=True)
+    python.write_text("")
+    site = root / ".venv" / "Lib" / "site-packages"
+    carried, left = [], []
+    monkeypatch.setattr(P, "_run", lambda cmd, cwd=None, env=None: _done(0, "numpy==1.26.4\n"))
+    monkeypatch.setattr(P, "requirements_missing", lambda python: None)
+    monkeypatch.setattr(P, "requirements_into", lambda python: (True, "contract"))
+    monkeypatch.setattr(P, "carry_cpp_runtime", lambda venv, s: carried.append((venv, s)) or ["msvcp140.dll"])
+    monkeypatch.setattr(P, "leave_out_ffmpeg_bindings", lambda s: left.append(s) or [])
+    assert P.environment(root, "cuda", check_only=True)[0] and carried == [] and left == []
+    assert P.environment(root, "cuda")[0] and carried == [(root / ".venv", site)] and left == [site]
+    python.unlink()
+    monkeypatch.setattr(P, "make_venv", lambda uv, venv, py, version: (python.write_text("") or True, ""))
+    ok, note = P.environment(root, "cuda")
+    assert ok and "Microsoft's C++ runtime carried" in note and len(carried) == 2
+
+    def refuse(venv, s):
+        raise PermissionError(13, "Access is denied", str(venv))
+    monkeypatch.setattr(P, "carry_cpp_runtime", refuse)
+    ok, why = P.environment(root, "cuda")
+    assert not ok and why.startswith("the engine's environment could not be made to run on its own")

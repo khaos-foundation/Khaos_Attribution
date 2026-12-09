@@ -13,8 +13,8 @@ from khaos_attribution.engines.mimetic import DESCRIPTOR
 from khaos_attribution.engines.mimetic.render import find_root, venv_python
 from khaos_attribution.engines.worker_process import host_env
 from khaos_attribution.engines.contract_guard import requirements_into, requirements_missing
-from khaos_attribution.engines.environment import (Report, archive_url, git_usable, make_venv, unpack_archive,
-                                                   uv_path)
+from khaos_attribution.engines.environment import (Report, archive_url, carry_cpp_runtime, git_usable,
+                                                   leave_out_ffmpeg_bindings, make_venv, unpack_archive, uv_path)
 from khaos_attribution.engines.environment import from_mirror as _from_mirror
 from khaos_attribution.engines.environment import refused as _refused
 from khaos_attribution.engines.environment import run as _run
@@ -103,6 +103,10 @@ def environment(root: Path, runtime: str, *, check_only: bool = False) -> tuple:
     if python.is_file():
         probe = _run([python, "-c", code])
         if probe.returncode == 0:
+            # An environment made before the runtime was carried gets it now; a check changes nothing.
+            why = "" if check_only else _carry_runtime(root)[1]
+            if why:
+                return False, why
             lacks = requirements_missing(python)
             if lacks is None:
                 return True, note
@@ -138,10 +142,26 @@ def environment(root: Path, runtime: str, *, check_only: bool = False) -> tuple:
     ok, cnote = requirements_into(python)
     if not ok:
         return False, f"the engine's environment installed; {cnote}"
+    carried, why = _carry_runtime(root)
+    if why:
+        return False, why
     probe = _run([python, "-c", code])
     if probe.returncode != 0:
         return False, f"the environment installed but cannot run the engine: {probe.stderr.strip()[-200:]}"
-    return True, f"the engine's environment installed; {note}" + (f"; {made}" if made else "")
+    return True, (f"the engine's environment installed; {note}" + (f"; {made}" if made else "")
+                  + (f"; Microsoft's C++ runtime carried from {sys.base_prefix} ({', '.join(carried)})" if carried else ""))
+
+
+def _carry_runtime(root: Path) -> tuple:
+    """The environment made to borrow nothing from the machine (Windows only): the C++ runtime carried in and
+    torchaudio's FFmpeg bindings left out. (names copied, why it could not be, or "")."""
+    site = root / ".venv" / "Lib" / "site-packages"
+    try:
+        carried = carry_cpp_runtime(root / ".venv", site)
+        leave_out_ffmpeg_bindings(site)
+        return carried, ""
+    except OSError as exc:
+        return [], f"the engine's environment could not be made to run on its own: {exc}"
 
 
 def cached(repo: str, files: list, revision: str | None) -> bool:

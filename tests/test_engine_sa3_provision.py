@@ -947,3 +947,69 @@ def test_on_windows_every_provisioning_command_trusts_the_systems_certificates_a
     EN.run(["uv", "pip", "install", "x"], env={"PATH": "p"})
     EN.make_venv("uv", Path("v"), Path("v/python.exe"), "3.11")
     assert seen and all(e["UV_SYSTEM_CERTS"] == "1" and e["UV_MANAGED_PYTHON"] == "1" for e in seen)
+
+
+UV_UNREACHABLE = """→ Creating virtual environment at .venv/ with Python 3.11
+error: Failed to install cpython-3.11.15-macos-aarch64-none
+  Caused by: Failed to download https://github.com/astral-sh/python-build-standalone/releases/download/20261120/cpython-3.11.15%2B20261120-aarch64-apple-darwin-install_only_stripped.tar.gz
+  Caused by: Request failed after 3 retries
+  Caused by: error sending request for url (https://github.com/astral-sh/python-build-standalone/releases/download/20261120/cpython-3.11.15%2B20261120-aarch64-apple-darwin-install_only_stripped.tar.gz)
+  Caused by: client error (Connect)
+  Caused by: dns error: failed to lookup address information: nodename nor servname provided, or not known
+  Caused by: failed to lookup address information: nodename nor servname provided, or not known
+"""
+
+
+UV_NO_SOLUTION = """  × No solution found when resolving dependencies:
+  ╰─▶ Because mlx==0.32.4 has no wheels with a matching platform tag (e.g.,
+      `macosx_13_0_arm64`) and you require mlx==0.32.4, we can conclude that
+      your requirements are unsatisfiable.
+
+      hint: Wheels are available for `mlx` (v0.32.4) on the following platforms
+"""
+
+
+def test_an_installer_failure_is_kept_as_whole_lines_from_its_first_error():
+    """The detail starts at the installer's own error line, never part way through a URL, and keeps its causes."""
+    words = P.installer_error(UV_UNREACHABLE)
+    assert words.startswith("error: Failed to install cpython-3.11.15-macos-aarch64-none / Caused by: Failed to download https://")
+    assert words.count("Caused by") == 6 and "Creating virtual environment" not in words
+    solve = P.installer_error(UV_NO_SOLUTION)
+    assert solve.startswith("× No solution found when resolving dependencies: / ╰─▶ Because mlx==0.32.4 has no wheels")
+    assert solve.endswith("/ your requirements are unsatisfiable.") and "hint" not in solve
+    assert P.installer_error("one\ntwo\nthree\nfour the last\n") == "two / three / four the last", "no error line: the last lines"
+    assert P.installer_error("") == "no output"
+
+
+def test_the_mlx_installer_resolves_through_the_pinned_versions_and_a_failure_reads_whole(tmp_path, monkeypatch):
+    """A new MLX environment installs at MLX_CONSTRAINTS through UV_CONSTRAINT, installer and safetensors alike, by a
+    path relative to the installer's folder (uv splits the variable at spaces, and the app's folder has them)."""
+    assert all(c.count("==") == 1 for c in P.MLX_CONSTRAINTS) and {"mlx", "mlx-metal", "numpy"} <= {
+        c.split("==")[0] for c in P.MLX_CONSTRAINTS}
+    root = tmp_path / "Application Support" / "Khaos Workshop" / "sa3"
+    python = P.venv_python(root, "mlx")
+    (root / P.MLX_SUBDIR).mkdir(parents=True)
+    seen = []
+
+    def run(cmd, cwd=None, env=None):
+        seen.append(([str(c) for c in cmd], dict(env or {}), cwd))
+        if "install.sh" in [str(c) for c in cmd]:
+            python.parent.mkdir(parents=True, exist_ok=True)
+            python.write_text("")
+            return _done(fail[0], "", UV_UNREACHABLE if fail[0] else "")
+        return _done(0, "ok") if "-c" not in [str(c) for c in cmd] else _done(1)
+    fail = [1]
+    _patch(monkeypatch, "run", run)
+    _patch(monkeypatch, "uv_path", lambda: "uv")
+    monkeypatch.setattr(P, "requirements_into", lambda python: (True, "contract"))
+    ok, note = P.environment(root, "mlx")
+    assert not ok and note.startswith("the MLX installer failed: error: Failed to install cpython"), note
+    python.unlink()
+    fail[0] = 0
+    seen.clear()
+    assert P.environment(root, "mlx")[0]
+    installs = [(cmd, env, cwd) for cmd, env, cwd in seen if "install.sh" in cmd or "safetensors" in cmd]
+    assert len(installs) == 2
+    for _cmd, env, cwd in installs:
+        assert " " not in env["UV_CONSTRAINT"] and Path(cwd) == root / P.MLX_SUBDIR
+        assert (Path(cwd) / env["UV_CONSTRAINT"]).read_text().splitlines() == list(P.MLX_CONSTRAINTS)

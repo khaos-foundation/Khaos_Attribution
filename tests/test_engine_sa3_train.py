@@ -2,6 +2,7 @@
 read from the trainer's own logs, each checkpoint lands in the Workshop's layout, and the session's updates are the
 same kinds ACE-Step's are."""
 import json
+import os
 import struct
 import sys
 import wave
@@ -557,6 +558,20 @@ def _mlx_command(api, tmp_path, recipe, schedule=None, resume_from=None):
     return T.trainer_command(mlx, recipe, tensor_dir=tmp_path, save_dir=tmp_path / "s", checkpoint_root=tmp_path,
                              steps={"total": 40, "checkpoint_every": 20}, seed=42, window_seconds=25.0,
                              resume_from=resume_from, schedule=schedule)
+
+
+def test_a_mac_run_starts_with_no_twin_under_its_latents(api, tmp_path):
+    """The MLX trainer walks its latents plainly: each ._ twin an exFAT drive left, or a leftover folder's file, would
+    count as a clip."""
+    latents = tmp_path / T.LATENTS_DIRNAME
+    latents.mkdir()
+    for name in ("a.npy", "a.json"):
+        (latents / name).write_bytes(b"real")
+        (latents / ("._" + name)).write_bytes(b"\x00\x05\x16\x07")
+        (latents / ".AppleDouble").mkdir(exist_ok=True)
+        (latents / ".AppleDouble" / name).write_bytes(b"\x00\x05\x16\x07")
+    _mlx_command(api, tmp_path, P5)
+    assert sorted(os.listdir(latents)) == ["a.json", "a.npy"]
 
 
 def test_a_mac_run_takes_the_recipe_through_its_driver(api, tmp_path):
