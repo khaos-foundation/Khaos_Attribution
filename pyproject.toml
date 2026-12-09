@@ -29,12 +29,13 @@ artwork = ["pillow>=10"]
 gradient = ["torch>=2.2"]
 # registry.py: Ed25519 for machine keys and the register's countersignature; translog: RFC 8785 for the log's entries and heads.
 registry = ["cryptography>=42", "rfc8785==0.1.4"]
-# credentials.py: Content Credentials (C2PA) signed into every output.
-credentials = ["c2pa-python>=0.38", "cryptography>=42"]
+# credentials.py: Content Credentials (C2PA) signed into every output. c2pa-python stays below 0.39, which no longer
+# reports claimSignature.validated for an expired certificate, so an unchanged file would read as tampered.
+credentials = ["c2pa-python>=0.38,<0.39", "cryptography>=42"]
 # verify.py: the khaos-verify command reads the record and fingerprints the audio; `detector` adds the watermark.
-verify = ["soundfile>=0.12", "c2pa-python>=0.38", "cryptography>=42"]
+verify = ["soundfile>=0.12", "c2pa-python>=0.38,<0.39", "cryptography>=42"]
 # A room (the Workshop, a Space): the register client, Content Credentials and the verifier, in one word.
-rooms = ["cryptography>=42", "soundfile>=0.12", "c2pa-python>=0.38", "rfc8785==0.1.4"]
+rooms = ["cryptography>=42", "soundfile>=0.12", "c2pa-python>=0.38,<0.39", "rfc8785==0.1.4"]
 detector = ["audioseal>=0.2", "torch>=2.2", "torchaudio>=2.2"]
 # register_service: the register itself, on its own machine.
 # The soft-binding lookup decodes uploaded audio to fingerprint it; the log's daily anchor uses the OpenTimestamps library.

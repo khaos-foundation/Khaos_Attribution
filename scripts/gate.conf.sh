@@ -5,7 +5,6 @@ GATE_CORE=a87a192382742318db3098755cb7da33f3c414ec
 
 ALL_GATES="pytest"
 # The suite runs on several workers when pytest-xdist is in the venv: gate.sh chooses how many (suite_workers).
-# pyproject.toml does not ask for it yet, so the suite stays in one process until a release adds it.
 XDIST_GATES="pytest"
 # Named only, never in all, --changed or --quick: the release needs it, and a machine without torch must not go red.
 OTHER_GATES="torch"

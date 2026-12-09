@@ -793,9 +793,9 @@ verify = [
 [package.metadata]
 requires-dist = [
     { name = "audioseal", marker = "extra == 'detector'", specifier = ">=0.2" },
-    { name = "c2pa-python", marker = "extra == 'credentials'", specifier = ">=0.38" },
-    { name = "c2pa-python", marker = "extra == 'rooms'", specifier = ">=0.38" },
-    { name = "c2pa-python", marker = "extra == 'verify'", specifier = ">=0.38" },
+    { name = "c2pa-python", marker = "extra == 'credentials'", specifier = ">=0.38,<0.39" },
+    { name = "c2pa-python", marker = "extra == 'rooms'", specifier = ">=0.38,<0.39" },
+    { name = "c2pa-python", marker = "extra == 'verify'", specifier = ">=0.38,<0.39" },
     { name = "cryptography", marker = "extra == 'credentials'", specifier = ">=42" },
     { name = "cryptography", marker = "extra == 'registry'", specifier = ">=42" },
     { name = "cryptography", marker = "extra == 'rooms'", specifier = ">=42" },
