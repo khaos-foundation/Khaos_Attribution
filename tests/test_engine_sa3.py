@@ -24,6 +24,12 @@ sys.stdout.write(json.dumps({"seed": req["seed"] if req["seed"] is not None else
 '''
 
 
+@pytest.fixture(autouse=True)
+def a_worker_per_render(monkeypatch):
+    """These tests hold the path a render takes with the kept worker off, as it is on a Mac: one worker each."""
+    monkeypatch.setitem(R.DESCRIPTOR.doc, "runtime", {**R.DESCRIPTOR.runtime, "resident_render": False})
+
+
 @pytest.fixture
 def fake_engine(tmp_path, monkeypatch):
     root = tmp_path / "stable-audio-3"

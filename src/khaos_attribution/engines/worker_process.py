@@ -11,6 +11,7 @@ import os
 import queue
 import secrets
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -69,12 +70,39 @@ def host_env() -> dict:
     return dict(os.environ if _host_env is None else _host_env())
 
 
+# The NVIDIA driver compiles a card's kernels again in every process that cannot write them under the home folder.
+KERNEL_CACHE_ENV = "CUDA_CACHE_PATH"
+KERNEL_CACHE_SIZE_ENV = "CUDA_CACHE_MAXSIZE"
+KERNEL_CACHE_BYTES = 2 * 1024 ** 3
+
+
+def kernel_cache_env(base: dict) -> dict:
+    """A folder of this user's own in the temp folder for the driver's compiled kernels, only on Linux, only where
+    the host names none and the home folder cannot be written; a folder that is not this user's alone is not used."""
+    if not sys.platform.startswith("linux") or base.get(KERNEL_CACHE_ENV) or base.get("CUDA_CACHE_DISABLE") == "1":
+        return {}
+    home = Path(base.get("HOME") or os.path.expanduser("~"))
+    own = home / ".nv"
+    if os.access(own if own.is_dir() else home, os.W_OK):
+        return {}
+    folder = Path(tempfile.gettempdir()) / f"khaos-cuda-cache-{os.getuid()}"
+    try:
+        folder.mkdir(mode=0o700, exist_ok=True)
+        held = folder.lstat()
+    except OSError:
+        return {}
+    if not stat.S_ISDIR(held.st_mode) or held.st_uid != os.getuid() or held.st_mode & 0o077:
+        return {}
+    return {KERNEL_CACHE_ENV: str(folder), KERNEL_CACHE_SIZE_ENV: base.get(KERNEL_CACHE_SIZE_ENV) or str(KERNEL_CACHE_BYTES)}
+
+
 def engine_env(root, **extra: str) -> dict:
     """What an engine child is started with: the host's environment, the engine's checkout importable, the hub
-    offline unless the host says otherwise, no experiment tracker, and the engine's own settings."""
+    offline unless the host says otherwise, no experiment tracker, a place for the driver's compiled kernels where
+    it has none, and the engine's own settings."""
     base = host_env()
     return {**base, "PYTHONPATH": str(root), "HF_HUB_OFFLINE": base.get("HF_HUB_OFFLINE", "1"),
-            "WANDB_MODE": "disabled", **extra}
+            "WANDB_MODE": "disabled", **kernel_cache_env(base), **extra}
 
 
 # ── how a child is started ────────────────────────────────────────────────────

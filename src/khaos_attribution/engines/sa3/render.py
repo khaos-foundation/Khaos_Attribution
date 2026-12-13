@@ -1,6 +1,7 @@
 """Stable Audio 3's render slot. Stability's code needs its own Python environment (its own torch, Flash Attention
-on CUDA, MLX on Apple silicon), so the renderer never imports it: it runs one worker per render in the engine's
-environment, hands it the request as JSON and reads the result back. Both runtimes render an adapter on the base
+on CUDA, MLX on Apple silicon), so the renderer never imports it: it runs a worker in the engine's
+environment (one per render, or one kept between renders where the descriptor says so), hands it the request as JSON
+and reads the result back. Both runtimes render an adapter on the base
 checkpoint it trained on. Same seed, same bytes, on one runtime; the two runtimes size the latent differently. A
 rework is planned here (sa3/rework.py) and spliced into the source here."""
 
@@ -47,6 +48,8 @@ def runtime_for(device: str) -> str:
 
 
 PYTHON_ENV = {"torch": "SA3_PYTHON", "mlx": "SA3_MLX_PYTHON"}
+# How many times a resident worker changes adapter before the next change starts a fresh worker instead.
+MAX_ADAPTER_CHANGES = 32
 WINDOWS = os.name == "nt"
 
 
@@ -71,7 +74,8 @@ def python_for(root: Path, runtime: str) -> Path:
 
 
 class Renderer:
-    """The surface the rooms drive; every render is one worker process in the engine's environment."""
+    """The surface the rooms drive; a render is a worker process in the engine's environment, kept between renders
+    where the descriptor says so."""
 
     def __init__(self, repo_dir=None, checkpoint_dir=None, device: str = "auto",
                  default_adapter_scale: float | None = None, **engine_options):
@@ -83,16 +87,17 @@ class Renderer:
         self.loaded: str | None = None
         self.adapter: tuple | None = None
         self.descriptor = DESCRIPTOR
-        # One worker kept between renders, on torch, only where the descriptor's switch says so. The descriptor's
-        # memory.resident_gb counts no model between renders: turning the switch on gives it the worker's footprint.
+        # One worker kept between renders, on torch, where the descriptor says so; memory.resident_gb is its footprint.
         self.resident = bool(DESCRIPTOR.runtime.get("resident_render")) and self.runtime == "torch"
         self._resident: W.Resident | None = None
-        self._resident_key: tuple | None = None
+        self._resident_key: str | None = None
+        self._resident_adapter: tuple | None = None
+        self._resident_changes = 0
         # A render and an end of its worker take turns: an end asked mid-render waits for that render to finish.
         self._resident_lock = threading.RLock()
 
     def load(self, variant: str | None = None) -> None:
-        """Nothing stays resident between renders; load checks the environment is there and the variant is known."""
+        """Loads no model: checks the environment is there and the variant is known. A worker starts at a render."""
         variant = variant or DESCRIPTOR.default_variant
         if variant not in DESCRIPTOR.variants:
             raise RenderFailed(f"Stable Audio 3 has no variant {variant!r}")
@@ -117,7 +122,8 @@ class Renderer:
         self._end_resident()
 
     def release_base(self) -> None:
-        self._end_resident()
+        """Nothing: this engine holds no second checkpoint beside its serving one. A kept worker is ended by
+        ``yield_memory`` and ``forget_adapter``."""
 
     def yield_memory(self) -> None:
         self._end_resident()
@@ -128,35 +134,45 @@ class Renderer:
         with self._resident_lock:
             if self._resident is not None:
                 self._resident.close()
-            self._resident, self._resident_key = None, None
+            self._resident, self._resident_key, self._resident_adapter = None, None, None
+            self._resident_changes = 0
 
     @staticmethod
-    def _resident_key_of(request: dict) -> tuple:
-        """What a resident worker holds: the model, and the adapter file as it is on disk, so a rewritten file at
-        the same path is loaded again."""
+    def _adapter_key_of(request: dict) -> tuple | None:
+        """The adapter a request names, as the file is on disk, so another file at the same path is loaded again."""
         adapter = request.get("adapter")
+        if not adapter:
+            return None
         try:
-            stat = Path(adapter).stat() if adapter else None
+            stat = Path(adapter).stat()
         except OSError:
-            stat = None
-        return request["model"], adapter, (stat.st_size, stat.st_mtime_ns) if stat else None
+            return (adapter, None, None, None)
+        return (adapter, stat.st_size, stat.st_mtime_ns, stat.st_ino)
 
     def _resident_reply(self, request: dict, should_stop, on_step) -> dict:
-        """The render through the worker that holds this model and adapter, started first when none does; an
-        adapter or model change ends the one before, so no two adapters ever share a model."""
+        """The render through the worker that holds this model, started first when none does. The worker takes the
+        adapter it holds off before it loads another, so no two adapters ever share a model; a model change ends it,
+        and so does every ``MAX_ADAPTER_CHANGES``-th adapter change, so nothing a change leaves behind builds up."""
         from khaos_attribution.engines import contract_guard  # noqa: PLC0415
         with self._resident_lock:
-            key = self._resident_key_of(request)
-            if self._resident is None or not self._resident.alive or self._resident_key != key:
+            key, adapter = request["model"], self._adapter_key_of(request)
+            request = {**request, "adapter_key": list(adapter) if adapter else None}
+            changed = adapter != self._resident_adapter
+            # Asked at every render, as a worker per render asks it, not only when a worker starts.
+            python = python_for(self.root, self.runtime)
+            contract_guard.require(python, engine="Stable Audio 3", engine_id=DESCRIPTOR.id, error=RenderFailed)
+            if (self._resident is None or not self._resident.alive or self._resident_key != key
+                    or (changed and self._resident_changes >= MAX_ADAPTER_CHANGES)):
                 self._end_resident()
-                python = python_for(self.root, self.runtime)
-                contract_guard.require(python, engine="Stable Audio 3", engine_id=DESCRIPTOR.id, error=RenderFailed)
                 try:
                     self._resident = W.Resident(python, WORKER, cwd=self.root, env=W.engine_env(self.root),
                                                 label="Stable Audio 3")
                 except W.WorkerFailed as exc:
                     raise RenderFailed(str(exc)) from None
                 self._resident_key = key
+            elif changed:
+                self._resident_changes += 1
+            self._resident_adapter = adapter
             resident = self._resident
             try:
                 return resident.ask(request, on_row=on_step, should_stop=should_stop, required=("seed",))
