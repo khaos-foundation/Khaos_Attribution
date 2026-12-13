@@ -40,14 +40,40 @@ def _fresh_part(out) -> Path:
     return part
 
 
+def _attach(model, req: dict) -> None:
+    """The request's adapter loaded onto the model at the request's strength; a request with none loads nothing."""
+    if req.get("adapter"):
+        model.load_lora([str(req["adapter"])])
+        model.set_lora_strength(float(req["adapter_scale"]))
+
+
 def _loaded_torch(req: dict):
     """Stability's model for the request, its adapter loaded at the request's strength."""
     from khaos_attribution.engines.sa3.loading import load_model  # noqa: PLC0415
     model = load_model(req["model"])
-    if req.get("adapter"):
-        model.load_lora([str(req["adapter"])])
-        model.set_lora_strength(float(req["adapter_scale"]))
+    _attach(model, req)
     return model
+
+
+def _adapted(model) -> list:
+    """The names of the modules an adapter still sits on, in the two parts of the model an adapter is loaded onto."""
+    return [f"{part}.{name}" for part in ("model", "conditioner")
+            for name, module in getattr(model.model, part).named_modules() if hasattr(module, "parametrizations")]
+
+
+def _detach(model) -> None:
+    """The held adapter taken off the model whole, its weights as the checkpoint has them and its memory given back."""
+    import gc  # noqa: PLC0415
+
+    import torch  # noqa: PLC0415
+    from stable_audio_3.models.lora.model import remove_lora  # noqa: PLC0415
+    remove_lora(model.model.model)
+    remove_lora(model.model.conditioner)
+    model.model.use_lora = False
+    model.model.lora_names = []
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
 
 def render_torch(req: dict, model=None) -> dict:
@@ -168,22 +194,51 @@ def _run_forwarding_stop(cmd: list, *, cwd: str):
         return subprocess.CompletedProcess(cmd, proc.returncode, "".join(kept), err.read())
 
 
+# The exit of a resident worker that could not change its adapter cleanly: the renderer starts another.
+ADAPTER_CHANGE_EXIT = 4
+
+
 class _Resident:
-    """The one model and adapter a resident worker holds: loaded at its first request, the strength set again at
-    each; a request for another model or adapter is refused, the renderer starting another worker for it."""
+    """The one model a resident worker holds, loaded at its first request, and the one adapter on it. A request
+    naming another adapter takes the held one off first; the worker ends if any of it is left or the change fails
+    part-way, so two adapters never share the model. A request for another model is refused."""
 
     def __init__(self) -> None:
-        self.key = None
+        self.model_name = None
         self.model = None
+        self.adapter = None
+
+    @staticmethod
+    def _adapter_of(req: dict):
+        """Which adapter a request names: the file as the renderer saw it on disk, else its path."""
+        key = req.get("adapter_key")
+        return tuple(key) if key else req.get("adapter")
+
+    def _change(self, req: dict, wanted) -> None:
+        try:
+            if self.adapter is not None:
+                _detach(self.model)
+                left = _adapted(self.model)
+                if left:
+                    raise RuntimeError(f"the adapter did not come off {len(left)} module(s)")
+            self.adapter = None
+            _attach(self.model, req)
+            self.adapter = wanted
+        except Exception as exc:  # noqa: BLE001 — a model left part-way between two adapters serves nothing more
+            print(f"this worker ends: its adapter could not be changed ({type(exc).__name__}: {exc})",
+                  file=sys.stderr, flush=True)
+            raise SystemExit(ADAPTER_CHANGE_EXIT) from None
 
     def __call__(self, req: dict) -> dict:
         if req.get("runtime") == "mlx":
             raise RuntimeError("a resident worker renders on torch only")
-        key = (req["model"], req.get("adapter"))
+        wanted = self._adapter_of(req)
         if self.model is None:
-            self.model, self.key = _loaded_torch(req), key
-        elif key != self.key:
-            raise RuntimeError("a resident worker serves the model and adapter it started with")
+            self.model, self.model_name, self.adapter = _loaded_torch(req), req["model"], wanted
+        elif req["model"] != self.model_name:
+            raise RuntimeError("a resident worker serves the model it started with")
+        elif wanted != self.adapter:
+            self._change(req, wanted)
         elif req.get("adapter"):
             self.model.set_lora_strength(float(req["adapter_scale"]))
         return render_torch(req, self.model)
