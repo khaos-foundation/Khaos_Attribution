@@ -397,7 +397,15 @@ def test_http_llm_speaks_llama_servers_completion(server):
     llm = T.translator_from_env({T.TRANSLATOR_URL_ENV: server})
     assert llm("p", temperature=0.4, seed=7) == GOOD and llm.label == "qwen3-8b"
     assert _Server.bodies[-1] == {"prompt": "p", "n_predict": T.MAX_TOKENS, "temperature": 0.4, "seed": 7,
-                                  "cache_prompt": True, "stop": ["<|im_end|>"]}
+                                  "cache_prompt": False, "stop": ["<|im_end|>"]}
+
+
+def test_the_translator_is_never_asked_to_reuse_an_earlier_prompt(server):
+    """Guards the same words for the same request: the server's prompt cache makes them depend on the call before."""
+    llm = T.http_llm(server)
+    for temperature, seed in ((0.0, None), (T.RETRY_TEMPERATURE, T.RETRY_SEED + 1)):
+        llm("p", temperature=temperature, seed=seed)
+        assert _Server.bodies[-1]["cache_prompt"] is False
 
 
 def test_a_trickling_or_oversized_answer_is_cut_off(server):
