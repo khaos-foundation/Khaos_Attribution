@@ -1104,8 +1104,9 @@ def http_llm(url: str, *, timeout: float = DEFAULT_TIMEOUT_SEC, max_tokens: int 
         if not slots.acquire(timeout=max(0.0, deadline - time.monotonic())):
             raise TranslatorUnavailable("every translator slot is busy")
         try:
+            # The server's prompt cache is off: with it, the words depend on what the server was asked before.
             body = {"prompt": prompt, "n_predict": int(max_tokens), "temperature": float(temperature),
-                    "cache_prompt": True, "stop": ["<|im_end|>"]}
+                    "cache_prompt": False, "stop": ["<|im_end|>"]}
             if seed is not None:
                 body["seed"] = int(seed)
             request = urllib.request.Request(f"{base}/completion", data=json.dumps(body).encode("utf-8"),
