@@ -70,8 +70,7 @@ def host_env() -> dict:
     return dict(os.environ if _host_env is None else _host_env())
 
 
-# The NVIDIA driver keeps the kernels it compiles for a card under the home folder, and compiles them again in every
-# process that cannot write there: about 15 s before a Stable Audio 3 worker's first step on an RTX PRO 4000.
+# The NVIDIA driver compiles a card's kernels again in every process that cannot write them under the home folder.
 KERNEL_CACHE_ENV = "CUDA_CACHE_PATH"
 KERNEL_CACHE_SIZE_ENV = "CUDA_CACHE_MAXSIZE"
 KERNEL_CACHE_BYTES = 2 * 1024 ** 3

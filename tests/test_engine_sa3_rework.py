@@ -48,6 +48,12 @@ def tone(seconds: float, freq: float = 220.0, phase: float = 0.0) -> np.ndarray:
     return np.stack([x, x], axis=1)
 
 
+@pytest.fixture(autouse=True)
+def a_worker_per_render(monkeypatch):
+    """These tests hold the path a render takes with the kept worker off, as it is on a Mac: one worker each."""
+    monkeypatch.setitem(R.DESCRIPTOR.doc, "runtime", {**R.DESCRIPTOR.runtime, "resident_render": False})
+
+
 @pytest.fixture
 def engine(tmp_path, monkeypatch):
     root = tmp_path / "stable-audio-3"

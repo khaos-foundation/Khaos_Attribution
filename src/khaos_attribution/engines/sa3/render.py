@@ -87,8 +87,7 @@ class Renderer:
         self.loaded: str | None = None
         self.adapter: tuple | None = None
         self.descriptor = DESCRIPTOR
-        # One worker kept between renders, on torch, only where the descriptor's switch says so; the descriptor's
-        # memory.resident_gb is that worker's footprint.
+        # One worker kept between renders, on torch, where the descriptor says so; memory.resident_gb is its footprint.
         self.resident = bool(DESCRIPTOR.runtime.get("resident_render")) and self.runtime == "torch"
         self._resident: W.Resident | None = None
         self._resident_key: str | None = None
@@ -140,15 +139,15 @@ class Renderer:
 
     @staticmethod
     def _adapter_key_of(request: dict) -> tuple | None:
-        """The adapter a request names, as the file is on disk, so a rewritten file at the same path is loaded again."""
+        """The adapter a request names, as the file is on disk, so another file at the same path is loaded again."""
         adapter = request.get("adapter")
         if not adapter:
             return None
         try:
             stat = Path(adapter).stat()
         except OSError:
-            return (adapter, None, None)
-        return (adapter, stat.st_size, stat.st_mtime_ns)
+            return (adapter, None, None, None)
+        return (adapter, stat.st_size, stat.st_mtime_ns, stat.st_ino)
 
     def _resident_reply(self, request: dict, should_stop, on_step) -> dict:
         """The render through the worker that holds this model, started first when none does. The worker takes the

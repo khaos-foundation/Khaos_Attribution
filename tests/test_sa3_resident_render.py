@@ -114,7 +114,7 @@ def test_on_renders_share_one_worker_and_an_adapter_change_is_told_to_it(engine,
     _render(renderer, tmp_path, "c")
     told = _asked(tmp_path, "c")
     assert told["pid"] == pid, "another adapter, the same worker: the base stays loaded"
-    assert told["adapter_key"] == [str(adapter.resolve()), 1, adapter.stat().st_mtime_ns]
+    assert told["adapter_key"] == [str(adapter.resolve()), 1, adapter.stat().st_mtime_ns, adapter.stat().st_ino]
     renderer.yield_memory()
     assert renderer._resident is None and _gone(pid)
 
@@ -127,8 +127,14 @@ def test_a_rewritten_adapter_file_is_named_anew_so_the_worker_loads_it_again(eng
     _render(renderer, tmp_path, "a")
     adapter.write_bytes(b"other")
     _render(renderer, tmp_path, "b")
-    assert _asked(tmp_path, "a")["adapter_key"] != _asked(tmp_path, "b")["adapter_key"]
-    assert _asked(tmp_path, "a")["adapter"] == _asked(tmp_path, "b")["adapter"]
+    swapped = tmp_path / "swapped.safetensors"
+    swapped.write_bytes(b"equal")
+    os.utime(swapped, ns=(adapter.stat().st_atime_ns, adapter.stat().st_mtime_ns))
+    swapped.replace(adapter)
+    _render(renderer, tmp_path, "c")
+    keys = [tuple(_asked(tmp_path, name)["adapter_key"]) for name in "abc"]
+    assert len(set(keys)) == 3, "other bytes, and another file of the same size and time, are each another adapter"
+    assert len({_asked(tmp_path, name)["adapter"] for name in "abc"}) == 1
 
 
 def test_a_worker_is_replaced_after_its_share_of_adapter_changes(engine, tmp_path, monkeypatch):

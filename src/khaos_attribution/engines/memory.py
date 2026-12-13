@@ -47,18 +47,22 @@ def process_scorer_need_gb(descriptor, device_type: str = "cuda") -> float:
 
 
 def process_memory_plan(descriptor, device_type: str, *, total_gb: float | None = None, env: dict | None = None) -> dict:
-    """The worker runs in its own process on the device, so the plan is one number against the device's memory;
-    nothing is checkpointed and nothing of the engine is resident to yield."""
+    """The worker runs in its own process on the device, so the plan is its peak against the device's memory with
+    nothing checkpointed. On a card, what the engine keeps loaded between renders (``memory.resident_gb``) is counted
+    beside it: "resident" when both fit, "yielded" when the worker fits only once the engine has given its memory up."""
     if not _scorer(descriptor, device_type).get("base_gb"):
         return {"fits": None, "checkpointed": False, "need_gb": None, "total_gb": total_gb,
                 "refusal": f"{descriptor.name}'s features have not been measured on {device_type}; this machine "
                            f"scores on {device_type}"}
     total = machine_memory_gb(device_type) if total_gb is None else total_gb
     need = process_scorer_need_gb(descriptor, device_type)
+    held = float(descriptor.memory.get("resident_gb") or 0.0) if device_type == "cuda" else 0.0
     plan = {"fits": "resident", "checkpointed": False, "need_gb": round(need, 1), "total_gb": total, "refusal": None}
-    if total is None or need + SYSTEM_RESERVE_GB <= total or \
+    if total is None or need + held + SYSTEM_RESERVE_GB <= total or \
             (env if env is not None else os.environ).get(LOW_MEMORY_OVERRIDE_ENV) == "1":
         return plan
+    if need + SYSTEM_RESERVE_GB <= total:
+        return {**plan, "fits": "yielded"}
     return {**plan, "fits": None, "refusal": (f"measuring an output on {descriptor.name} needs about "
                                               f"{need + SYSTEM_RESERVE_GB:.0f} GB on the device, and this one has "
                                               f"{total:.0f} GB")}

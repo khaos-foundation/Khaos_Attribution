@@ -137,6 +137,11 @@ def test_a_workers_refusal_is_the_sockets(handle, tmp_path):
         M.paired_loss(handle, {"timesteps": [0.5], "noise_seed": 1}, [tmp_path / "x.wav"])
     assert M.memory_plan("cuda", 30.0, total_gb=96.0, env={})["fits"] == "resident"
     assert M.memory_plan("cuda", 30.0, total_gb=8.0, env={})["fits"] is None
+    held = M.DESCRIPTOR.memory["resident_gb"]
+    assert held > 0 and M.memory_plan("cuda", 30.0, total_gb=9.2 + held + M.SYSTEM_RESERVE_GB, env={})["fits"] == "resident"
+    assert M.memory_plan("cuda", 30.0, total_gb=16.0, env={})["fits"] == "yielded", \
+        "a card that holds the scorer but not the kept render worker beside it has the engine yield first"
+    assert M.memory_plan("cuda", 30.0, total_gb=24.0, env={})["fits"] == "resident"
     assert "not been measured on cpu" in M.memory_plan("cpu", 30.0, total_gb=96.0, env={})["refusal"]
     assert M.memory_plan("mps", 56.0, total_gb=32.0, env={})["fits"] == "resident", "the MLX worker fits a 32 GB Mac"
     assert M.memory_plan("mps", 56.0, total_gb=16.0, env={})["fits"] is None

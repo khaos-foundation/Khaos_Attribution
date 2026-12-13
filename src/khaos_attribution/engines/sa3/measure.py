@@ -35,7 +35,7 @@ def scorer_need_gb(duration_sec: float, *, checkpointed: bool = False, device_ty
 
 
 def memory_plan(device_type: str, duration_sec: float, *, total_gb: float | None = None, env: dict | None = None) -> dict:
-    """One number, the worker's measured peak, against the device's memory: nothing is resident to yield."""
+    """The worker's measured peak against the device's memory, beside the render worker a card keeps loaded."""
     return process_memory_plan(DESCRIPTOR, device_type, total_gb=total_gb, env=env)
 
 
