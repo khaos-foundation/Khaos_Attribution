@@ -346,12 +346,14 @@ _CUT = {"limit": {"stop_type": "limit"}, "stopped": {"stopped_limit": True}, "tr
 class _Server(BaseHTTPRequestHandler):
     bodies = []
     mode = "ok"
+    loading_until = 0.0
 
     def log_message(self, *a):
         pass
 
     def do_GET(self):
-        self.send_response(200 if self.path == "/health" else 404)
+        loading = time.monotonic() < _Server.loading_until
+        self.send_response((503 if loading else 200) if self.path == "/health" else 404)
         self.end_headers()
         self.wfile.write(b'{"status":"ok"}')
 
@@ -387,7 +389,7 @@ class _Server(BaseHTTPRequestHandler):
 def server():
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _Server)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    _Server.mode = "ok"
+    _Server.mode, _Server.loading_until = "ok", 0.0
     T._HEALTH.clear()
     yield f"http://127.0.0.1:{srv.server_port}"
     srv.shutdown()
@@ -471,6 +473,19 @@ def test_a_server_remembered_as_down_is_asked_again_by_a_caller_that_would_wait(
     with pytest.raises(T.TranslatorUnavailable):
         llm("p", timeout=5.0)
     assert llm("p", timeout=5.0, slot_wait=1.0) == GOOD
+
+
+def test_a_server_loading_its_model_is_waited_for_only_by_a_caller_that_would_wait(server):
+    """Guards a piece asked just after a restart: the server says it is loading, so it is not a dead one."""
+    _Server.loading_until = time.monotonic() + 1.2
+    llm = T.http_llm(server)
+    with pytest.raises(T.TranslatorUnavailable):
+        llm("p", timeout=5.0)
+    assert llm("p", timeout=5.0, slot_wait=10.0) == GOOD
+    _Server.loading_until = time.monotonic() + 60
+    T._HEALTH.clear()
+    with pytest.raises(T.TranslatorUnavailable):
+        llm("p", timeout=5.0, slot_wait=1.0)
 
 
 def _try(llm):

@@ -1065,20 +1065,26 @@ def _slots(url: str) -> threading.BoundedSemaphore:
         return _SLOTS.setdefault(url, threading.BoundedSemaphore(SERVER_PARALLEL))
 
 
-def _healthy(url: str, timeout: float, recheck_down: bool = False) -> bool:
-    """llama-server's /health, remembered for a short while so a down server costs one probe, not one per Expand;
-    ``recheck_down`` asks again where the memory says it was down."""
-    now = time.monotonic()
-    cached = _HEALTH.get(url)
-    if cached and now - cached[0] < _HEALTH_TTL and (cached[1] or not recheck_down):
-        return cached[1]
-    try:
-        with urllib.request.urlopen(f"{url}/health", timeout=max(0.1, min(timeout, 2.0))) as answer:
-            ok = answer.status == 200
-    except (urllib.error.URLError, OSError, ValueError):
-        ok = False
-    _HEALTH[url] = (now, ok)
-    return ok
+def _healthy(url: str, timeout: float, wait_until: float | None = None) -> bool:
+    """llama-server's /health, remembered for a short while so a down server costs one probe, not one per Expand. With
+    ``wait_until`` one remembered as down is asked again, and one that says it is still loading its model is waited for."""
+    while True:
+        now = time.monotonic()
+        cached = _HEALTH.get(url)
+        if cached and now - cached[0] < _HEALTH_TTL and (cached[1] or wait_until is None):
+            return cached[1]
+        loading = False
+        try:
+            with urllib.request.urlopen(f"{url}/health", timeout=max(0.1, min(timeout, 2.0))) as answer:
+                ok = answer.status == 200
+        except urllib.error.HTTPError as exc:
+            ok, loading = False, exc.code == 503
+        except (urllib.error.URLError, OSError, ValueError):
+            ok = False
+        _HEALTH[url] = (now, ok)
+        if ok or not loading or wait_until is None or time.monotonic() >= wait_until:
+            return ok
+        time.sleep(0.5)
 
 
 def _read_capped(answer, deadline: float) -> bytes:
@@ -1109,10 +1115,11 @@ def http_llm(url: str, *, timeout: float = DEFAULT_TIMEOUT_SEC, max_tokens: int 
     def run(prompt: str, temperature: float = 0.0, seed: int | None = None, timeout: float = timeout,
             max_tokens: int = max_tokens, slot_wait: float | None = None) -> str:
         deadline = time.monotonic() + max(0.1, float(timeout))
-        if not _healthy(base, deadline - time.monotonic(), recheck_down=slot_wait is not None):
+        wait_until = deadline if slot_wait is None else time.monotonic() + float(slot_wait)
+        if not _healthy(base, deadline - time.monotonic(), wait_until=None if slot_wait is None else wait_until):
             raise TranslatorUnavailable(f"{base} is not answering")
         slots = _slots(base)
-        if not slots.acquire(timeout=max(0.0, deadline - time.monotonic() if slot_wait is None else float(slot_wait))):
+        if not slots.acquire(timeout=max(0.0, wait_until - time.monotonic())):
             raise TranslatorUnavailable("every translator slot is busy")
         try:
             if slot_wait is not None:
