@@ -2,30 +2,37 @@
 
 `catalogue_prompt` holds the request to the catalogue (`catalogue_guard.hold`), then asks the translator for one
 caption in the artist's own vocabulary, linted by `lint_catalogue`: no instrument, genre or voice the captions never
-name, and at least `FITS_FLOOR` of its words from the captions. When the translator is absent, busy or fails, the
-caption is stitched from two of the nearest captions of different tracks after the request's own catalogue words.
-The listener's own words are never served as they are. Pure apart from the injected ``llm``.
+name, and at least `FITS_FLOOR` of its words from the captions. With no translator, or when all its tries are refused, the
+caption is stitched from two of the nearest captions of different tracks. Tries are counted, never timed, so a
+request's words never turn on a clock or a busy server; the listener's own are never served as they are.
 """
 
 from __future__ import annotations
 
 import re
-import time
 from collections.abc import Iterable
 
 from khaos_attribution.caption_fit import fit, profile, tokens
 from khaos_attribution.catalogue_guard import MIN_CORPUS_CAPTIONS, hold
 from khaos_attribution.prompt_expansion import tidy_caption
-from khaos_attribution.translation import (_DIGITS, _SOUND_ALIKE, _THEORY, DEFAULT_TIMEOUT_SEC, LINT_WORDS, MAX_ATTEMPTS,
-                                           RETRY_SEED, RETRY_TEMPERATURE, TRANSLATION_WORDS, TranslatorUnavailable, _names,
-                                           _WORD, clean_request, parse_answer, vocal_hits)
+from khaos_attribution.translation import (_DIGITS, _SOUND_ALIKE, _THEORY, LINT_WORDS, MAX_ATTEMPTS, RETRY_SEED,
+                                           RETRY_TEMPERATURE, TRANSLATION_WORDS, TranslatorUnavailable, UnusableAnswer,
+                                           _names, _WORD, clean_request, parse_answer, vocal_hits)
 
-__all__ = ["CATALOGUE_PROMPT_VERSION", "FITS_FLOOR", "catalogue_prompt", "lint_catalogue", "stitched", "build_prompt"]
+__all__ = ["CATALOGUE_PROMPT_VERSION", "FITS_FLOOR", "CALL_SECONDS", "RewriteCancelled", "catalogue_prompt",
+           "lint_catalogue", "stitched", "build_prompt"]
 
-CATALOGUE_PROMPT_VERSION = "0.1.0"
+CATALOGUE_PROMPT_VERSION = "0.2.0"
+# When one call is taken for a server that has stopped: three times the slowest of 465 calls on a processor (20 s).
+CALL_SECONDS = 60.0
 # The share of a served prompt's words that must come from the artist's captions (the page's "Fits" meter).
 FITS_FLOOR = 0.60
 WORDS = TRANSLATION_WORDS
+
+
+class RewriteCancelled(RuntimeError):
+    """The request was cancelled while its words were being written: there are none."""
+
 
 _SYSTEM = (
     "You write one description of a piece of music by this artist, in the words this artist's music is "
@@ -112,9 +119,10 @@ def stitched(request: str, ranked: list[dict], pool: list[str], prof: dict | Non
 
 
 def catalogue_prompt(request: str, *, pool: Iterable[str], ranked: list[dict], instrumental: bool, llm=None,
-                     shots_per_attempt: int = 3, deadline: float | None = None, cancelled=lambda: False) -> dict:
-    """``{caption, rewriter: translator | stitched, fits, dropped, attempts, rejects}`` for a request; ``ranked`` are
-    the pool's exemplars (``{text, track}``), nearest first. Raises ValueError for a pool too small to hold."""
+                     shots_per_attempt: int = 3, call_seconds: float = CALL_SECONDS, cancelled=lambda: False) -> dict:
+    """``{caption, rewriter: translator | stitched, fits, dropped, attempts, rejects}``; ``ranked`` are the pool's
+    exemplars, nearest first. Raises ValueError for too small a pool, `RewriteCancelled`, and `TranslatorUnavailable`
+    when a translator was given and did not answer: no stand-in is made for it."""
     pool = [p for p in pool if isinstance(p, str) and p.strip()]
     if len(pool) < MIN_CORPUS_CAPTIONS:
         raise ValueError(f"{len(pool)} captions are too few to say this artist's words")
@@ -124,19 +132,24 @@ def catalogue_prompt(request: str, *, pool: Iterable[str], ranked: list[dict], i
     rejects: list[dict] = []
     attempts = 0
     if llm is not None:
-        deadline = time.monotonic() + DEFAULT_TIMEOUT_SEC if deadline is None else deadline
+        # Whoever holds the slot is on one rewrite of its own, so the wait is at most that rewrite's calls.
+        wait = {"slot_wait": MAX_ATTEMPTS * call_seconds} if getattr(llm, "takes_slot_wait", False) else {}
         for n in range(MAX_ATTEMPTS):
-            if cancelled() or deadline - time.monotonic() <= 0.5:
-                break
+            if cancelled():
+                raise RewriteCancelled("cancelled while its words were being written")
             window = ranked[n * shots_per_attempt:(n + 1) * shots_per_attempt] or ranked[:shots_per_attempt]
             temperature, seed = (0.0, None) if n == 0 else (RETRY_TEMPERATURE, RETRY_SEED + n)
             attempts += 1
             try:
                 raw = llm(build_prompt(asked, [e["text"] for e in window], instrumental), temperature=temperature,
-                          seed=seed, timeout=deadline - time.monotonic())
-            except (TranslatorUnavailable, OSError, ValueError, RuntimeError) as exc:
-                rejects.append({"attempt": n + 1, "reasons": [f"unavailable:{exc}"[:200]], "error": True})
-                break
+                          seed=seed, timeout=call_seconds, **wait)
+            except UnusableAnswer as exc:
+                rejects.append({"attempt": n + 1, "reasons": [f"unusable:{exc}"[:200]]})
+                continue
+            except TranslatorUnavailable:
+                raise
+            except Exception as exc:  # noqa: BLE001 — any other failure of the translator is the same: it did not answer
+                raise TranslatorUnavailable(f"{type(exc).__name__}: {exc}") from exc
             caption = parse_answer(raw)["caption"]
             reasons = lint_catalogue(caption, pool, instrumental=instrumental, prof=prof)
             if not reasons:

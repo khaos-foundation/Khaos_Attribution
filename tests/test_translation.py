@@ -427,7 +427,7 @@ def test_an_answer_cut_off_at_the_token_limit_is_unavailable(server):
     llm = T.http_llm(server)
     for mode in _CUT:
         _Server.mode = mode
-        with pytest.raises(T.TranslatorUnavailable, match="token limit"):
+        with pytest.raises(T.UnusableAnswer, match="token limit"):
             llm("p", timeout=5.0)
 
 
@@ -444,6 +444,33 @@ def test_at_most_the_servers_slots_are_used_at_once(server):
         t.join()
     assert results.count("ok") == 3 and time.monotonic() - started >= 1.7
     assert T.SERVER_PARALLEL == 1
+
+
+def test_a_wait_for_the_slot_can_have_its_own_time(server):
+    """A caller that names its wait is not failed because another's call used up its own seconds."""
+    _Server.mode = "slow"
+    llm = T.http_llm(server)
+    results = []
+
+    def ask():
+        try:
+            results.append(llm("p", timeout=1.5, slot_wait=10.0))
+        except T.TranslatorUnavailable as exc:
+            results.append(exc)
+    threads = [threading.Thread(target=ask) for _ in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results == [GOOD] * 3
+
+
+def test_a_server_remembered_as_down_is_asked_again_by_a_caller_that_would_wait(server):
+    T._HEALTH[server] = (time.monotonic(), False)
+    llm = T.http_llm(server)
+    with pytest.raises(T.TranslatorUnavailable):
+        llm("p", timeout=5.0)
+    assert llm("p", timeout=5.0, slot_wait=1.0) == GOOD
 
 
 def _try(llm):
@@ -551,6 +578,8 @@ def test_similes_reach_for_images_not_names():
     """'recede like tides' is an image; 'like Burial' or 'like burial' is a name; a sentence opened by one too."""
     assert T._names("Pads swell and recede like tides over the night", set()) == []
     assert T._names("Pads swell like burial over the night", set()) == ["burial"]
+    assert T._names("Drums echoing in a hall, echoing through the mix", set()) == []
+    assert T._names("Drums evoking burial", set()) == ["burial"]
     assert T._names("Pads swell for the night. Burial would make this.", set()) == ["Burial"]
 
 

@@ -28,7 +28,8 @@ from khaos_attribution.caption_vocabulary import (GENRES, INSTRUMENTS, MOOD_ADJE
 from khaos_attribution.prompt_expansion import MIN_CAPTION_CHARS, tidy_caption
 
 __all__ = ["TRANSLATOR_URL_ENV", "TRANSLATOR_TIMEOUT_ENV", "MODEL_REPO", "MODEL_FILE", "MODEL_REVISION",
-           "DEFAULT_LABEL", "MAX_ATTEMPTS", "ANSWERED_FLOOR", "FALLBACK_NOTE", "TranslatorUnavailable", "EmptyRequest",
+           "DEFAULT_LABEL", "MAX_ATTEMPTS", "ANSWERED_FLOOR", "FALLBACK_NOTE", "TranslatorUnavailable", "UnusableAnswer",
+           "EmptyRequest",
            "MAX_REQUEST_CHARS", "MAX_OUTPUT_CHARS",
            "build_prompt", "parse_answer", "extract_answer", "clean_request", "split_denials", "vocal_hits",
            "check_caption", "lint_translation", "translate", "expand_checked", "request_fallback",
@@ -85,6 +86,10 @@ BUSY_NOTE = "The language models were busy or not answering, so your own words a
 
 class TranslatorUnavailable(RuntimeError):
     """The translator did not answer (unreachable, failing, busy or too slow); the caller falls back."""
+
+
+class UnusableAnswer(TranslatorUnavailable):
+    """The translator answered, and the answer can be no caption: the same request gets the same one again."""
 
 
 class EmptyRequest(ValueError):
@@ -490,6 +495,9 @@ _IMAGERY = frozenset("""rain tide tides wave waves wind breath breathing water l
 snow ice fire thunder cloud clouds dream dreams ghost ghosts heartbeat clockwork machine machines rust silk velvet
 honey sunlight moonlight shadow shadows ocean sea storm storms river rivers memory memories echo echoes whisper
 lullaby hymn prayer march heartbeat pulse candle candles drizzle bells""".split())
+# "Echoing in a hall", "echoing through the mix": a function word in lower case names nobody.
+_NEVER_A_NAME = _ENGLISH_GLUE | {"through", "across", "over", "around", "within", "beneath", "above", "below", "behind",
+                                 "between", "beyond", "down", "up", "out", "off", "against", "along", "among"}
 # A sentence that opens on a name usually says what that person would do: "Burial would make this".
 _LEADING_NAME = re.compile(r"(?:^|[.!?]\s+)([A-Z][\w'’-]+)\s+(?:would|could|might|will|meets|does|did|made|makes|"
                            r"wrote|writes|produced|produces|says|said|approves?)\b")
@@ -508,6 +516,8 @@ def _names(text: str, known: set[str]) -> list[str]:
     for m in _SIMILE.finditer(text):
         word = m.group(1).strip("'’")
         lower = word.lower()
+        if word == lower and lower in _NEVER_A_NAME:
+            continue
         if word[:1].isupper() or (lower not in known and lower not in _IMAGERY and _singular(lower) not in _IMAGERY):
             out.append(word)
     return out
@@ -1055,11 +1065,12 @@ def _slots(url: str) -> threading.BoundedSemaphore:
         return _SLOTS.setdefault(url, threading.BoundedSemaphore(SERVER_PARALLEL))
 
 
-def _healthy(url: str, timeout: float) -> bool:
-    """llama-server's /health, remembered for a short while so a down server costs one probe, not one per Expand."""
+def _healthy(url: str, timeout: float, recheck_down: bool = False) -> bool:
+    """llama-server's /health, remembered for a short while so a down server costs one probe, not one per Expand;
+    ``recheck_down`` asks again where the memory says it was down."""
     now = time.monotonic()
     cached = _HEALTH.get(url)
-    if cached and now - cached[0] < _HEALTH_TTL:
+    if cached and now - cached[0] < _HEALTH_TTL and (cached[1] or not recheck_down):
         return cached[1]
     try:
         with urllib.request.urlopen(f"{url}/health", timeout=max(0.1, min(timeout, 2.0))) as answer:
@@ -1092,18 +1103,20 @@ def _read_capped(answer, deadline: float) -> bytes:
 
 def http_llm(url: str, *, timeout: float = DEFAULT_TIMEOUT_SEC, max_tokens: int = MAX_TOKENS) -> LLM:
     """A callable for llama.cpp's ``POST /completion``, at most `SERVER_PARALLEL` at once; every failure is
-    `TranslatorUnavailable`; ``timeout`` per call is what the caller has left."""
+    `TranslatorUnavailable`. ``timeout`` covers one call, the wait for a slot too unless ``slot_wait`` gives it its own."""
     base = url.rstrip("/")
 
     def run(prompt: str, temperature: float = 0.0, seed: int | None = None, timeout: float = timeout,
-            max_tokens: int = max_tokens) -> str:
+            max_tokens: int = max_tokens, slot_wait: float | None = None) -> str:
         deadline = time.monotonic() + max(0.1, float(timeout))
-        if not _healthy(base, deadline - time.monotonic()):
+        if not _healthy(base, deadline - time.monotonic(), recheck_down=slot_wait is not None):
             raise TranslatorUnavailable(f"{base} is not answering")
         slots = _slots(base)
-        if not slots.acquire(timeout=max(0.0, deadline - time.monotonic())):
+        if not slots.acquire(timeout=max(0.0, deadline - time.monotonic() if slot_wait is None else float(slot_wait))):
             raise TranslatorUnavailable("every translator slot is busy")
         try:
+            if slot_wait is not None:
+                deadline = time.monotonic() + max(0.1, float(timeout))
             # The server's prompt cache is off: with it, the words depend on what the server was asked before.
             body = {"prompt": prompt, "n_predict": int(max_tokens), "temperature": float(temperature),
                     "cache_prompt": False, "stop": ["<|im_end|>"]}
@@ -1127,13 +1140,14 @@ def http_llm(url: str, *, timeout: float = DEFAULT_TIMEOUT_SEC, max_tokens: int 
         # A caption stopped at its token budget is cut mid-sentence; it is no answer.
         if (doc.get("stop_type") == "limit" or doc.get("stopped_limit") is True or doc.get("truncated") is True
                 or doc.get("finish_reason") == "length"):
-            raise TranslatorUnavailable("the answer stopped at its token limit")
+            raise UnusableAnswer("the answer stopped at its token limit")
         settings = doc.get("generation_settings") if isinstance(doc.get("generation_settings"), dict) else {}
         run.label = model_label(doc.get("model") or settings.get("model"))
         return content
 
     run.label = DEFAULT_LABEL
     run.takes_max_tokens = True
+    run.takes_slot_wait = True
     return run
 
 
