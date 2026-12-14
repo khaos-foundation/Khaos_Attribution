@@ -346,12 +346,14 @@ _CUT = {"limit": {"stop_type": "limit"}, "stopped": {"stopped_limit": True}, "tr
 class _Server(BaseHTTPRequestHandler):
     bodies = []
     mode = "ok"
+    loading_until = 0.0
 
     def log_message(self, *a):
         pass
 
     def do_GET(self):
-        self.send_response(200 if self.path == "/health" else 404)
+        loading = time.monotonic() < _Server.loading_until
+        self.send_response((503 if loading else 200) if self.path == "/health" else 404)
         self.end_headers()
         self.wfile.write(b'{"status":"ok"}')
 
@@ -387,7 +389,7 @@ class _Server(BaseHTTPRequestHandler):
 def server():
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _Server)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    _Server.mode = "ok"
+    _Server.mode, _Server.loading_until = "ok", 0.0
     T._HEALTH.clear()
     yield f"http://127.0.0.1:{srv.server_port}"
     srv.shutdown()
@@ -427,7 +429,7 @@ def test_an_answer_cut_off_at_the_token_limit_is_unavailable(server):
     llm = T.http_llm(server)
     for mode in _CUT:
         _Server.mode = mode
-        with pytest.raises(T.TranslatorUnavailable, match="token limit"):
+        with pytest.raises(T.UnusableAnswer, match="token limit"):
             llm("p", timeout=5.0)
 
 
@@ -444,6 +446,49 @@ def test_at_most_the_servers_slots_are_used_at_once(server):
         t.join()
     assert results.count("ok") == 3 and time.monotonic() - started >= 1.7
     assert T.SERVER_PARALLEL == 1
+
+
+def test_a_held_slot_is_waited_for_once_and_kept_for_every_call(server):
+    """A holder's own calls are whole, whoever else is asking; the others wait their turn and are served."""
+    _Server.mode = "slow"
+    llm, results = T.http_llm(server), []
+
+    def rewrite(name):
+        with llm.hold(10.0):
+            for _ in range(2):
+                llm("p", timeout=1.5)
+                results.append(name)
+    threads = [threading.Thread(target=rewrite, args=(n,)) for n in "abc"]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(results) == 6 and all(results[i] == results[i + 1] for i in (0, 2, 4)), results
+    _Server.mode = "ok"
+    assert llm("p", timeout=5.0) == GOOD, "every slot was given back"
+
+
+def test_a_server_remembered_as_down_is_asked_again_by_a_holder(server):
+    T._HEALTH[server] = (time.monotonic(), False)
+    llm = T.http_llm(server)
+    with pytest.raises(T.TranslatorUnavailable):
+        llm("p", timeout=5.0)
+    with llm.hold(1.0):
+        assert llm("p", timeout=5.0) == GOOD
+
+
+def test_a_server_loading_its_model_is_waited_for_only_by_a_holder(server):
+    """Guards a piece asked just after a restart: the server says it is loading, so it is not a dead one."""
+    _Server.loading_until = time.monotonic() + 1.2
+    llm = T.http_llm(server)
+    with pytest.raises(T.TranslatorUnavailable):
+        llm("p", timeout=5.0)
+    with llm.hold(10.0):
+        assert llm("p", timeout=5.0) == GOOD
+    _Server.loading_until = time.monotonic() + 60
+    T._HEALTH.clear()
+    with pytest.raises(T.TranslatorUnavailable), llm.hold(1.0):
+        pass
 
 
 def _try(llm):
@@ -551,6 +596,9 @@ def test_similes_reach_for_images_not_names():
     """'recede like tides' is an image; 'like Burial' or 'like burial' is a name; a sentence opened by one too."""
     assert T._names("Pads swell and recede like tides over the night", set()) == []
     assert T._names("Pads swell like burial over the night", set()) == ["burial"]
+    assert T._names("Drums echoing in a hall, echoing through the mix", set()) == []
+    assert T._names("Drums evoking burial", set()) == ["burial"]
+    assert T._names("A slow kick with the low end echoing in Burial and a pad", set()) == ["Burial"]
     assert T._names("Pads swell for the night. Burial would make this.", set()) == ["Burial"]
 
 
