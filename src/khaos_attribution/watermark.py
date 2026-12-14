@@ -143,6 +143,12 @@ def _framed(audio):
     return audio
 
 
+def pcm16(audio):
+    """Float audio as the 16-bit samples a file holds; a file written from these reads back exactly them."""
+    import numpy as np  # noqa: PLC0415
+    return np.clip(np.rint(np.asarray(audio, dtype=np.float64) * 32768.0), -32768, 32767).astype(np.int16)
+
+
 class WatermarkUnreadable(RuntimeError):
     """The id read back at no strength, and the caller asked for a mark that does."""
 
@@ -175,10 +181,12 @@ class Watermarker:
         return Watermarker.embed_verified(audio, sample_rate, watermark_id, require_readback=require_readback)[0]
 
     @staticmethod
-    def embed_verified(audio, sample_rate: int, watermark_id: int, *, require_readback: bool = False):
+    def embed_verified(audio, sample_rate: int, watermark_id: int, *, require_readback: bool = False,
+                       as_pcm16: bool = False):
         """(marked audio, strength): the first strength whose id reads back clean, else the strongest whose id reads
         back corrected, else the strongest with a warning, since a present mark whose id cannot be read is still a
-        mark; with require_readback that last case raises WatermarkUnreadable instead."""
+        mark; with require_readback that last case raises WatermarkUnreadable instead. With as_pcm16 each strength is
+        rounded to the 16-bit samples a file will hold before it is read, so the id is read from those very samples."""
         audio = _framed(audio)
         import torch
         import torchaudio
@@ -194,6 +202,8 @@ class Watermarker:
         marked = corrected_read = None
         for strength in Watermarker.STRENGTHS:
             marked = (wav + strength * delta).clamp(-1.0, 1.0).T.contiguous().numpy()
+            if as_pcm16:
+                marked = (pcm16(marked) / 32768.0).astype(marked.dtype)
             _, read, corrected = Watermarker.detect_array(marked, sample_rate)
             if read == watermark_id and not corrected:
                 return marked, strength

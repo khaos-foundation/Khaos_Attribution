@@ -117,3 +117,17 @@ def test_one_window_is_audioseals_own_whole_reading_with_the_real_detector(marke
     expected = (float(probability), *((None, False) if decoded is None else decoded[1:]))
     got = W.Watermarker.detect_array(audio, SR)
     assert abs(got[0] - expected[0]) < 1e-6 and got[1:] == expected[1:]
+
+
+def test_as_pcm16_reads_the_id_from_the_samples_a_file_will_hold(monkeypatch):
+    """Each strength is rounded to 16 bits before it is read, so what is verified is what is written; the strengths and
+    the choice between them are the same either way."""
+    _install(monkeypatch, needs=1.4)
+    read = []
+    real = W.Watermarker.detect_array
+    monkeypatch.setattr(W.Watermarker, "detect_array", staticmethod(lambda a, sr: (read.append(a.copy()), real(a, sr))[1]))
+    host = np.full((SR, 2), 1e-5, dtype=np.float32)
+    plain, rounded = (W.Watermarker.embed_verified(host, SR, WATERMARK_ID, as_pcm16=on) for on in (False, True))
+    assert plain[1] == rounded[1] == 1.5
+    assert np.array_equal(rounded[0], W.pcm16(plain[0]) / np.float32(32768)) and not np.array_equal(rounded[0], plain[0])
+    assert all(np.array_equal(a * 32768, np.rint(a * 32768)) for a in read[2:])

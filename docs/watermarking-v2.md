@@ -71,6 +71,22 @@ in the audio IS the watermark_id in the record"). Allocation picks a
 in any stored record. Schema ranges stay 0–65535 with the validity rule
 "decodes to a valid payload".
 
+### 2a. The mark is the last change to the audio
+
+Every room finishes a piece through `khaos_attribution.finishing.finish`, in this order:
+
+1. **Level.** One gain to -14 LUFS, less where the true peak would pass -1 dBTP less `MARK_HEADROOM_DB` (0.5 dB), the
+   room kept for the peak the mark adds. Never a limiter.
+2. **Mark.** `embed_verified`, its strengths and what it accepts unchanged. With `as_pcm16` each strength is rounded to
+   the 16-bit samples the file will hold before the ID is read, so the ID is read from exactly what is kept.
+3. **Measure.** Loudness and true peak of the marked samples, against their targets (`on_target`, `under_ceiling`). A
+   miss is reported and the audio is left alone.
+
+A room writes the returned 16-bit samples as they are: a float write would scale and round them again. Tags and the
+signed record add no sample. Stems are marked the same way with no level step (`target_lufs=None`). Everything else that
+changes a sample (fades, splices, an engine's own normalisation) happens inside the engine, before all of this. Files
+marked before this order are read as before: detection did not change.
+
 ## 3. Allocation (replaces the per-output registries)
 
 - The ID is allocated **once, at training completion**, by the Workshop,
