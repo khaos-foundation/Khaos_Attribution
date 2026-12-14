@@ -17,8 +17,7 @@ log = logging.getLogger("khaos_attribution.finishing")
 
 TARGET_LUFS = -14.0
 TRUE_PEAK_CEILING_DBTP = -1.0
-# How far under the ceiling the level step stops, for the peak the mark adds: at its strongest the mark raised the true
-# peak of real renders by less than this.
+# The mark adds to the peaks too, so the level stops this far under the ceiling; a piece it still lifts over is reported.
 MARK_HEADROOM_DB = 0.5
 # How far a piece's loudness may sit from its target and still be on it (EBU R 128's tolerance).
 LUFS_TOLERANCE = 0.5
@@ -171,8 +170,7 @@ def true_peak_dbtp(audio) -> float:
     if n == 0:
         return -math.inf
     peak = float(np.abs(audio).max())
-    # Each point between the samples is the whole signal shifted by a quarter-sample step, so nothing here is longer
-    # than the piece.
+    # The points between the samples, as whole-signal shifts: no array here is longer than the piece.
     turn = 2j * np.pi * np.arange(n // 2 + 1) / (n * _OVERSAMPLE)
     for ch in range(audio.shape[1]):
         spectrum = np.fft.rfft(audio[:, ch])
