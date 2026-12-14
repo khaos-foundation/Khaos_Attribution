@@ -2,6 +2,8 @@
 captions never name and reads at least FITS_FLOOR from them; otherwise the caption is stitched from the nearest
 captions of two tracks, and the listener's own words are never served as they are."""
 
+import contextlib
+
 import pytest
 
 from khaos_attribution import catalogue_prompt as C
@@ -111,12 +113,19 @@ def test_an_answer_cut_at_its_token_limit_is_a_refused_try_not_a_dead_server():
     assert out["rewriter"] == "translator" and out["attempts"] == 2 and out["rejects"][0]["reasons"] == ["unusable:cut"]
 
 
-def test_the_wait_for_the_translators_slot_is_asked_for_apart_from_the_calls_own_time():
+def test_a_rewrite_waits_for_the_translator_once_and_keeps_it_for_all_its_tries():
+    """Guards the most a rewrite can take: one wait as long as the rewrite ahead of it, then its own three calls."""
     seen = []
 
+    @contextlib.contextmanager
+    def hold(wait):
+        seen.append(("hold", wait))
+        yield
+        seen.append("let go")
+
     def run(prompt, **kw):
-        seen.append(kw)
-        return f"Caption: {GOOD}"
-    run.takes_slot_wait = True
-    C.catalogue_prompt("upbeat dance track", pool=POOL, ranked=RANKED, instrumental=True, llm=run, call_seconds=7.0)
-    assert seen[0]["timeout"] == 7.0 and seen[0]["slot_wait"] == 21.0, "one whole rewrite ahead of it, three calls"
+        seen.append(kw["timeout"])
+        return "Caption: banjo"
+    run.hold = hold
+    C.catalogue_prompt("x", pool=POOL, ranked=RANKED, instrumental=True, llm=run, call_seconds=7.0)
+    assert seen == [("hold", 21.0), 7.0, 7.0, 7.0, "let go"]

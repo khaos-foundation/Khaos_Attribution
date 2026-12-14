@@ -9,6 +9,7 @@ request's words never turn on a clock or a busy server; the listener's own are n
 
 from __future__ import annotations
 
+import contextlib
 import re
 from collections.abc import Iterable
 
@@ -132,30 +133,30 @@ def catalogue_prompt(request: str, *, pool: Iterable[str], ranked: list[dict], i
     rejects: list[dict] = []
     attempts = 0
     if llm is not None:
-        # Whoever holds the slot is on one rewrite of its own, so the wait is at most that rewrite's calls.
-        wait = {"slot_wait": MAX_ATTEMPTS * call_seconds} if getattr(llm, "takes_slot_wait", False) else {}
-        for n in range(MAX_ATTEMPTS):
-            if cancelled():
-                raise RewriteCancelled("cancelled while its words were being written")
-            window = ranked[n * shots_per_attempt:(n + 1) * shots_per_attempt] or ranked[:shots_per_attempt]
-            temperature, seed = (0.0, None) if n == 0 else (RETRY_TEMPERATURE, RETRY_SEED + n)
-            attempts += 1
-            try:
-                raw = llm(build_prompt(asked, [e["text"] for e in window], instrumental), temperature=temperature,
-                          seed=seed, timeout=call_seconds, **wait)
-            except UnusableAnswer as exc:
-                rejects.append({"attempt": n + 1, "reasons": [f"unusable:{exc}"[:200]]})
-                continue
-            except TranslatorUnavailable:
-                raise
-            except Exception as exc:  # noqa: BLE001 — any other failure of the translator is the same: it did not answer
-                raise TranslatorUnavailable(f"{type(exc).__name__}: {exc}") from exc
-            caption = parse_answer(raw)["caption"]
-            reasons = lint_catalogue(caption, pool, instrumental=instrumental, prof=prof)
-            if not reasons:
-                return {"caption": caption, "rewriter": "translator", "fits": round(_fits(caption, prof), 4),
-                        "dropped": held["dropped"], "attempts": attempts, "rejects": rejects}
-            rejects.append({"attempt": n + 1, "reasons": reasons, "text": caption[:400]})
+        # One wait for the whole rewrite, as long as the one ahead of it may take; its own tries then follow each other.
+        with llm.hold(MAX_ATTEMPTS * call_seconds) if hasattr(llm, "hold") else contextlib.nullcontext():
+            for n in range(MAX_ATTEMPTS):
+                if cancelled():
+                    raise RewriteCancelled("cancelled while its words were being written")
+                window = ranked[n * shots_per_attempt:(n + 1) * shots_per_attempt] or ranked[:shots_per_attempt]
+                temperature, seed = (0.0, None) if n == 0 else (RETRY_TEMPERATURE, RETRY_SEED + n)
+                attempts += 1
+                try:
+                    raw = llm(build_prompt(asked, [e["text"] for e in window], instrumental), temperature=temperature,
+                              seed=seed, timeout=call_seconds)
+                except UnusableAnswer as exc:
+                    rejects.append({"attempt": n + 1, "reasons": [f"unusable:{exc}"[:200]]})
+                    continue
+                except TranslatorUnavailable:
+                    raise
+                except Exception as exc:  # noqa: BLE001 — any other failure of the translator is the same: it did not answer
+                    raise TranslatorUnavailable(f"{type(exc).__name__}: {exc}") from exc
+                caption = parse_answer(raw)["caption"]
+                reasons = lint_catalogue(caption, pool, instrumental=instrumental, prof=prof)
+                if not reasons:
+                    return {"caption": caption, "rewriter": "translator", "fits": round(_fits(caption, prof), 4),
+                            "dropped": held["dropped"], "attempts": attempts, "rejects": rejects}
+                rejects.append({"attempt": n + 1, "reasons": reasons, "text": caption[:400]})
     caption = stitched(asked, ranked, pool, prof)
     return {"caption": caption, "rewriter": "stitched", "fits": round(_fits(caption, prof), 4),
             "dropped": held["dropped"], "attempts": attempts, "rejects": rejects}

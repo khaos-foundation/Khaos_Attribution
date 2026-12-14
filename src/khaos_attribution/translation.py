@@ -11,6 +11,7 @@ inject ``llm(prompt, temperature=, seed=, timeout=)``. When nothing passes, the 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -1109,21 +1110,36 @@ def _read_capped(answer, deadline: float) -> bytes:
 
 def http_llm(url: str, *, timeout: float = DEFAULT_TIMEOUT_SEC, max_tokens: int = MAX_TOKENS) -> LLM:
     """A callable for llama.cpp's ``POST /completion``, at most `SERVER_PARALLEL` at once; every failure is
-    `TranslatorUnavailable`. ``timeout`` covers one call, the wait for a slot too unless ``slot_wait`` gives it its own."""
+    `TranslatorUnavailable`; ``timeout`` per call is what the caller has left. ``run.hold(wait)`` keeps a slot for several
+    calls in turn, waited for once, so none of them waits again."""
     base = url.rstrip("/")
+    held = threading.local()
 
-    def run(prompt: str, temperature: float = 0.0, seed: int | None = None, timeout: float = timeout,
-            max_tokens: int = max_tokens, slot_wait: float | None = None) -> str:
-        deadline = time.monotonic() + max(0.1, float(timeout))
-        wait_until = deadline if slot_wait is None else time.monotonic() + float(slot_wait)
-        if not _healthy(base, deadline - time.monotonic(), wait_until=None if slot_wait is None else wait_until):
+    @contextlib.contextmanager
+    def hold(wait: float):
+        wait_until = time.monotonic() + max(0.0, float(wait))
+        if not _healthy(base, 2.0, wait_until=wait_until):
             raise TranslatorUnavailable(f"{base} is not answering")
         slots = _slots(base)
         if not slots.acquire(timeout=max(0.0, wait_until - time.monotonic())):
             raise TranslatorUnavailable("every translator slot is busy")
+        held.on = True
         try:
-            if slot_wait is not None:
-                deadline = time.monotonic() + max(0.1, float(timeout))
+            yield
+        finally:
+            held.on = False
+            slots.release()
+
+    def run(prompt: str, temperature: float = 0.0, seed: int | None = None, timeout: float = timeout,
+            max_tokens: int = max_tokens) -> str:
+        deadline = time.monotonic() + max(0.1, float(timeout))
+        slots = None if getattr(held, "on", False) else _slots(base)
+        if slots is not None:
+            if not _healthy(base, deadline - time.monotonic()):
+                raise TranslatorUnavailable(f"{base} is not answering")
+            if not slots.acquire(timeout=max(0.0, deadline - time.monotonic())):
+                raise TranslatorUnavailable("every translator slot is busy")
+        try:
             # The server's prompt cache is off: with it, the words depend on what the server was asked before.
             body = {"prompt": prompt, "n_predict": int(max_tokens), "temperature": float(temperature),
                     "cache_prompt": False, "stop": ["<|im_end|>"]}
@@ -1140,7 +1156,8 @@ def http_llm(url: str, *, timeout: float = DEFAULT_TIMEOUT_SEC, max_tokens: int 
                 _HEALTH.pop(base, None)
                 raise TranslatorUnavailable(f"{type(exc).__name__}: {exc}") from exc
         finally:
-            slots.release()
+            if slots is not None:
+                slots.release()
         content = doc.get("content") if isinstance(doc, dict) else None
         if not isinstance(content, str):
             raise TranslatorUnavailable("the server's answer has no content")
@@ -1154,7 +1171,7 @@ def http_llm(url: str, *, timeout: float = DEFAULT_TIMEOUT_SEC, max_tokens: int 
 
     run.label = DEFAULT_LABEL
     run.takes_max_tokens = True
-    run.takes_slot_wait = True
+    run.hold = hold
     return run
 
 

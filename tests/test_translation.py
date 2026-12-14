@@ -448,44 +448,47 @@ def test_at_most_the_servers_slots_are_used_at_once(server):
     assert T.SERVER_PARALLEL == 1
 
 
-def test_a_wait_for_the_slot_can_have_its_own_time(server):
-    """A caller that names its wait is not failed because another's call used up its own seconds."""
+def test_a_held_slot_is_waited_for_once_and_kept_for_every_call(server):
+    """A holder's own calls are whole, whoever else is asking; the others wait their turn and are served."""
     _Server.mode = "slow"
-    llm = T.http_llm(server)
-    results = []
+    llm, results = T.http_llm(server), []
 
-    def ask():
-        try:
-            results.append(llm("p", timeout=1.5, slot_wait=10.0))
-        except T.TranslatorUnavailable as exc:
-            results.append(exc)
-    threads = [threading.Thread(target=ask) for _ in range(3)]
+    def rewrite(name):
+        with llm.hold(10.0):
+            for _ in range(2):
+                llm("p", timeout=1.5)
+                results.append(name)
+    threads = [threading.Thread(target=rewrite, args=(n,)) for n in "abc"]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
-    assert results == [GOOD] * 3
+    assert len(results) == 6 and all(results[i] == results[i + 1] for i in (0, 2, 4)), results
+    _Server.mode = "ok"
+    assert llm("p", timeout=5.0) == GOOD, "every slot was given back"
 
 
-def test_a_server_remembered_as_down_is_asked_again_by_a_caller_that_would_wait(server):
+def test_a_server_remembered_as_down_is_asked_again_by_a_holder(server):
     T._HEALTH[server] = (time.monotonic(), False)
     llm = T.http_llm(server)
     with pytest.raises(T.TranslatorUnavailable):
         llm("p", timeout=5.0)
-    assert llm("p", timeout=5.0, slot_wait=1.0) == GOOD
+    with llm.hold(1.0):
+        assert llm("p", timeout=5.0) == GOOD
 
 
-def test_a_server_loading_its_model_is_waited_for_only_by_a_caller_that_would_wait(server):
+def test_a_server_loading_its_model_is_waited_for_only_by_a_holder(server):
     """Guards a piece asked just after a restart: the server says it is loading, so it is not a dead one."""
     _Server.loading_until = time.monotonic() + 1.2
     llm = T.http_llm(server)
     with pytest.raises(T.TranslatorUnavailable):
         llm("p", timeout=5.0)
-    assert llm("p", timeout=5.0, slot_wait=10.0) == GOOD
+    with llm.hold(10.0):
+        assert llm("p", timeout=5.0) == GOOD
     _Server.loading_until = time.monotonic() + 60
     T._HEALTH.clear()
-    with pytest.raises(T.TranslatorUnavailable):
-        llm("p", timeout=5.0, slot_wait=1.0)
+    with pytest.raises(T.TranslatorUnavailable), llm.hold(1.0):
+        pass
 
 
 def _try(llm):
@@ -595,6 +598,7 @@ def test_similes_reach_for_images_not_names():
     assert T._names("Pads swell like burial over the night", set()) == ["burial"]
     assert T._names("Drums echoing in a hall, echoing through the mix", set()) == []
     assert T._names("Drums evoking burial", set()) == ["burial"]
+    assert T._names("A slow kick with the low end echoing in Burial and a pad", set()) == ["Burial"]
     assert T._names("Pads swell for the night. Burial would make this.", set()) == ["Burial"]
 
 
