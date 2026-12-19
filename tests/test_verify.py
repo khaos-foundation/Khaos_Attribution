@@ -352,3 +352,16 @@ def test_a_foreign_mark_asks_the_register_with_no_codeword(tmp_path, detector, m
     monkeypatch.setattr(V, "ask_register", lambda url, audio, sr, codeword, **k: asked.setdefault("codeword", codeword) or {"grade": "none"})
     V.verify_file(_wav(tmp_path / "plain.wav"), register_url="https://register.example")
     assert asked == {"codeword": None}
+
+
+@needs_c2pa
+def test_verify_says_which_part_is_ai_generated_in_a_piece_holding_a_recording(tmp_path):
+    from khaos_attribution import parts as P
+    ident = C.load_identity(tmp_path / "id", product="Khaos Workshop", organisation="Khaos Test Ltd")
+    wav = _wav(tmp_path / "mine.wav")
+    C.sign_file(wav, {**RECORD, "parts": P.made_of("bass", source_id=None)}, ident, product="K", version="0", timestamp_url=None)
+    got = V.verify_file(wav, watermark=False)
+    assert "says part of the audio is AI-generated" in got["message"]
+    assert got["made_of"] == "The bass is AI-generated. The rest was supplied by the listener." and got["made_of"] in V._line(got)
+    whole = V.verify_file(_signed(tmp_path), watermark=False)
+    assert whole["made_of"] is None and "says the audio is AI-generated" in whole["message"]

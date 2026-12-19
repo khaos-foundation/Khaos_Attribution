@@ -137,10 +137,8 @@ def test_wrong_model_card_schema_version_rejected():
 def test_exported_constants_match_schema_const():
     provenance_schema = load_schema("provenance_record.schema.json")
     card_schema = load_schema("model_card.schema.json")
-    assert (
-        PROVENANCE_SCHEMA_VERSION
-        == provenance_schema["properties"]["schema_version"]["const"]
-    )
+    # Only a piece with a swapped part is stamped with the newer version (provenance_schema_version).
+    assert PROVENANCE_SCHEMA_VERSION == "1.0.0" and provenance_schema["properties"]["schema_version"]["enum"] == ["1.0.0", "1.1.0"]
     # The card schema accepts both versions; writers stamp the newest.
     accepted = card_schema["properties"]["schema_version"]["enum"]
     assert MODEL_CARD_SCHEMA_VERSION == max(accepted)
@@ -232,7 +230,7 @@ def test_a_record_from_a_newer_contract_says_so_in_plain_words():
     said = str(newer.value)
     assert "written by a newer contract" in said and "schema_version 1.2.0" in said and "reads up to 1.1.0" in said
     assert "Additional properties" not in said and isinstance(newer.value, AttributionValidationError)
-    with pytest.raises(WrittenByNewerContract, match="reads up to 1.0.0"):
+    with pytest.raises(WrittenByNewerContract, match="reads up to 1.1.0"):
         validate_provenance_record(dict(GOOD_PROVENANCE_RECORD, schema_version="2.0.0"))
     for validate in (validate_track_rights, validate_attribution_estimate, validate_tombstone):
         with pytest.raises(WrittenByNewerContract, match="newer contract"):

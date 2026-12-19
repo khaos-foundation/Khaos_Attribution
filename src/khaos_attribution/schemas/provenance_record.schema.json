@@ -9,7 +9,10 @@
       "type": "string",
       "description": "Version of this provenance record schema, e.g. '1.0.0'.",
       "pattern": "^\\d+\\.\\d+\\.\\d+$",
-      "const": "1.0.0"
+      "enum": [
+        "1.0.0",
+        "1.1.0"
+      ]
     },
     "artist_name": {
       "type": "string",
@@ -68,7 +71,8 @@
         "retake",
         "repaint",
         "extend",
-        "audio2audio"
+        "audio2audio",
+        "part_swap"
       ],
       "default": "text2music"
     },
@@ -77,13 +81,42 @@
         "string",
         "null"
       ],
-      "description": "Generation ID of the source output this one was derived from (retake/repaint/extend/audio2audio). Null for fresh generations.",
+      "description": "Generation ID of the source output this one was derived from (retake/repaint/extend/audio2audio/part_swap). Null for fresh generations, and for one built on a person's own recording.",
       "default": null
     },
     "base_model_id": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9.-]*@[a-z0-9][a-z0-9._-]*$",
       "description": "The base model as an identifier, <engine>@<variant>, beside the human name in base_model."
+    },
+    "parts": {
+      "type": "array",
+      "description": "A part_swap's four parts and where each came from: this piece's own render, a stored piece named by its ID, or the listener's recording, on their word. Exactly one is generated.",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "properties": {
+          "part": {"type": "string", "enum": ["vocals", "drums", "bass", "other"]},
+          "origin": {"type": "string", "enum": ["generated", "kept", "supplied_by_listener"]},
+          "generation_id": {"type": ["string", "null"], "minLength": 1, "description": "The piece a kept part came from; null otherwise."}
+        },
+        "required": ["part", "origin", "generation_id"],
+        "additionalProperties": false,
+        "if": {"properties": {"origin": {"const": "kept"}}},
+        "then": {"properties": {"generation_id": {"type": "string"}}},
+        "else": {"properties": {"generation_id": {"type": "null"}}},
+        "not": {"properties": {"part": {"const": "vocals"}, "origin": {"const": "generated"}}}
+      },
+      "allOf": [
+        {"contains": {"properties": {"part": {"const": "vocals"}}}, "minContains": 1, "maxContains": 1},
+        {"contains": {"properties": {"part": {"const": "drums"}}}, "minContains": 1, "maxContains": 1},
+        {"contains": {"properties": {"part": {"const": "bass"}}}, "minContains": 1, "maxContains": 1},
+        {"contains": {"properties": {"part": {"const": "other"}}}, "minContains": 1, "maxContains": 1}
+      ],
+      "contains": {"properties": {"origin": {"const": "generated"}}},
+      "minContains": 1,
+      "maxContains": 1
     },
     "engine_commit": {
       "type": [
@@ -104,5 +137,16 @@
     "base_model",
     "base_model_licence"
   ],
+  "if": {
+    "properties": {"generation_mode": {"const": "part_swap"}},
+    "required": ["generation_mode"]
+  },
+  "then": {
+    "properties": {"schema_version": {"const": "1.1.0"}},
+    "required": ["parts"]
+  },
+  "else": {
+    "properties": {"schema_version": {"const": "1.0.0"}, "parts": false}
+  },
   "additionalProperties": false
 }

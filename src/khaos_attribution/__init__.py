@@ -26,7 +26,7 @@ from khaos_attribution.validation import (
 
 # The schema_version values writers stamp. A version is stamped only where a record uses what it added, so a room on
 # an older contract still reads every other record: a track rights record from a DDEX delivery takes 1.1.0
-# (track_rights_schema_version), a group-removal estimate 1.2.0 (group_removal.ESTIMATE_SCHEMA_VERSION), a dtrak
+# (track_rights_schema_version), a piece with a swapped part 1.1.0 (provenance_schema_version), a group-removal estimate 1.2.0 (group_removal.ESTIMATE_SCHEMA_VERSION), a dtrak
 # estimate whose method has its declared shape 1.3.0; every other record the version named here.
 PROVENANCE_SCHEMA_VERSION = "1.0.0"
 MODEL_CARD_SCHEMA_VERSION = "1.1.0"  # writers stamp the newest; 1.0.0 still validates
@@ -42,6 +42,12 @@ def track_rights_schema_version(record: dict) -> str:
     """The version a track rights record is stamped with: 1.1.0 when its source is ddex_ern, else 1.0.0."""
     return "1.1.0" if (record or {}).get("source") == "ddex_ern" else TRACK_RIGHTS_SCHEMA_VERSION
 
+
+def provenance_schema_version(generation_mode: str | None) -> str:
+    """The version a provenance record is stamped with: 1.1.0 for a piece with a swapped part, else 1.0.0."""
+    return "1.1.0" if generation_mode == "part_swap" else PROVENANCE_SCHEMA_VERSION
+
+
 __all__ = [
     "ATTRIBUTION_ESTIMATE_SCHEMA_VERSION",
     "AttributionValidationError",
@@ -53,6 +59,7 @@ __all__ = [
     "TRACK_RIGHTS_SCHEMA_VERSION",
     "WrittenByNewerContract",
     "load_schema",
+    "provenance_schema_version",
     "track_rights_schema_version",
     "validate_attribution_estimate",
     "validate_catalogue_delivery",

@@ -326,3 +326,27 @@ def test_formats_that_cannot_carry_credentials_are_not_searched(tmp_path, suffix
     path.write_bytes(b"\x00" * 64)
     got = C.read_file(path)
     assert got["checked"] is False and "error" not in got
+
+
+# ---- a piece holding a recording ----
+
+def _built_on_a_recording():
+    from khaos_attribution import parts as P
+    return {**RECORD, "parts": P.made_of("drums", source_id=None)}
+
+
+def test_a_piece_holding_a_recording_is_signed_as_a_composite_an_older_reader_still_finds(tmp_path):
+    """Versions before this one look only for the trained-model term, so the model's part carries it as its own action."""
+    wav = _sign(tmp_path, _identity(tmp_path), record=_built_on_a_recording())
+    actions = next(d for label, d in _assertions(wav).items() if label.startswith("c2pa.actions"))["actions"]
+    assert [a["digitalSourceType"] for a in actions] == [C.COMPOSITE_SOURCE_TYPE, C.DIGITAL_SOURCE_TYPE]
+    assert actions[1]["description"] == "The drums are AI-generated. The rest was supplied by the listener."
+    got = C.read_file(wav)
+    assert got["ai_generated"] and got["khaos"]["parts"] == _built_on_a_recording()["parts"]
+    assert C.agrees(wav, _built_on_a_recording()) and not C.agrees(wav, {**_built_on_a_recording(), "parts": []})
+
+
+def test_a_swap_between_khaos_pieces_is_ai_generated_whole():
+    from khaos_attribution import parts as P
+    doc = C.manifest({**RECORD, "parts": P.made_of("bass", source_id="a")}, product="K", version="0", title="t", mime="audio/wav")
+    assert [a["digitalSourceType"] for a in doc["assertions"][0]["data"]["actions"]] == [C.DIGITAL_SOURCE_TYPE]

@@ -38,12 +38,25 @@ Rules that keep the records honest:
   nothing. A tail-extend must record and send an explicit end past the
   source's length.
 
+## A swapped part
+
+A `part_swap` regenerates no window: one of the piece's four stems is replaced over its whole length, from a re-render of
+the piece, and the rest is the source's own audio (`khaos_attribution/part_swap.py`).
+
+- The record's `parts` (schema 1.1.0, only for this mode) names each stem and its origin: `generated`, `kept` with the
+  piece it came from, or `supplied_by_listener`. `source_generation_id` is null when the rest is a person's recording.
+- The piece's split stands for the generated part alone and is read from the re-render, which the room keeps beside the
+  piece. No number says how much of the piece that part is.
+- A piece holding a recording is never fingerprinted (`parts.may_be_fingerprinted`), and its signed record is a composite.
+- The room hands both sets of stems in and finishes the result at `Swapped.target_lufs`; nothing follows the mark.
+
 ## The chain walk both strips implement
 
 Walk `ref_audio_job` (Workshop) / `source_generation_id` (Platform) upward
 until the first ancestor that is neither a repaint nor an extend — that is a
 full regeneration; nothing above it survives into the audio. While walking:
 
+- A `part_swap` ends the walk as a full regeneration does: it has no span of its own.
 - Own span bright, ancestors dim, oldest painted first.
 - `curDur` bounds each ancestor: a tail-extend's parent ended at the
   window's start; a repaint preserves length.
