@@ -11,7 +11,7 @@ from khaos_attribution.engines.descriptor import DescriptorError, packaged_descr
 from khaos_attribution.validation import AttributionValidationError
 
 RATE, SECONDS = 16000, 12
-TABLE = {"cover_strength": 0.6, "second_cover_strength": 0.3, "own_seed": True, "seconds_max": 120}
+TABLE = {"cover_strength": 0.6, "second_cover_strength": 0.3, "own_seed": True, "seconds_max": 120, "says_timing": True}
 
 
 def _tone(freq, level, seconds=SECONDS):
@@ -200,11 +200,18 @@ def test_a_part_more_than_the_limit_out_of_time_is_refused(late, refused):
         assert abs(S.splice(_piece(old), old, new, "bass", RATE).facts["timing"]["lag_ms"]) <= S.DRIFT_MS
 
 
-def test_timing_that_cannot_be_read_is_said_and_never_refused():
+def test_timing_that_cannot_be_read_is_recorded_and_never_refused():
     """No drums to read against, or drums that match nothing: delivered, with the reading marked unread."""
     for drums in (np.zeros((RATE * SECONDS, 2), dtype=np.float32), _hits(every=0.37, seed=3)):
         old, new = _stems(drums=drums), _stems(drums=_hits(every=0.61, seed=4))
         assert S.splice(_piece(old), old, new, "drums", RATE).facts["timing"]["read"] is False
+
+
+def test_an_unread_timing_is_said_on_stable_audio_and_not_on_ace_step():
+    unread, read = {"timing": {"read": False}}, {"timing": {"read": True}}
+    ace, sa3 = (packaged_descriptor(f"khaos_attribution.engines.{e}").part_swap for e in ("acestep", "sa3"))
+    assert S.timing_note(sa3, unread) == S.TIMING_UNREAD and S.timing_note(sa3, read) is None
+    assert S.timing_note(ace, unread) is None and S.timing_note(ace, read) is None
 
 
 def test_two_tries_at_most_and_the_second_follows_less_only_for_a_missing_part():

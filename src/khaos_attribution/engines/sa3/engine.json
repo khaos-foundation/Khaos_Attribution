@@ -122,7 +122,8 @@
     "cover_strength": 0.55,
     "second_cover_strength": 0.275,
     "own_seed": false,
-    "seconds_max": 120
+    "seconds_max": 120,
+    "says_timing": true
   },
   "rework": {
     "note": "Noise is where sampling starts between the source (0) and pure noise (1); below 1 it also starts the schedule there, so fewer of the steps run. Touch up, Rework and Rewrite are the rooms' conservative, balanced and aggressive. An extend's context is the end of what is there; a chunk of null fills the rest of the window.",

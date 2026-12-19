@@ -68,6 +68,11 @@ def attempt(table: dict, number: int, after: str | None = None) -> Attempt:
     return Attempt(number, float(follow), False)
 
 
+def timing_note(table: dict, facts: dict) -> str | None:
+    """What a person is told of a delivered swap whose timing could not be read, on an engine that says it."""
+    return None if facts["timing"]["read"] or not table["says_timing"] else TIMING_UNREAD
+
+
 # ---- rates and levels ----
 
 def _quick(n: int) -> int:
@@ -313,4 +318,5 @@ def swap(table: dict, render: Callable[[Attempt], dict], original, original_part
 
 
 __all__ = ["Attempt", "DRIFT_MS", "PartSwapFailed", "READABLE", "SILENT_DB", "Swapped", "TIMING_UNREAD", "TRIES", "at_rate",
-           "attempt", "level_db", "missing", "onsets", "splice", "swap", "target_of", "timing"]
+           "attempt", "level_db", "missing", "onsets", "splice", "swap", "target_of", "timing",
+           "timing_note"]
