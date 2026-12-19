@@ -9,6 +9,7 @@ import importlib
 from typing import Protocol, runtime_checkable
 
 from khaos_attribution.engines.descriptor import Descriptor, DescriptorError, load_descriptor, packaged_descriptor
+from khaos_attribution.parts import SWAPPABLE
 
 # Engine id -> the package that implements it. Adding an engine is one line here and one package.
 KNOWN_ENGINES = {
@@ -92,7 +93,7 @@ def slots(package: str, descriptor: Descriptor) -> type:
 MUSICAL_CONDITIONING = (("tempo", "tempo"), ("key", "key"), ("time_signature", "time signature"))
 # Every rework mode a room offers and what the room calls doing it.
 REWORK_VERBS = {"repaint": "fix a section", "extend": "make a piece longer", "retake": "take a piece again",
-                "audio2audio": "take a piece somewhere new"}
+                "audio2audio": "take a piece somewhere new", "part_swap": "swap one part"}
 
 
 def _either(words: list) -> str:
@@ -125,6 +126,7 @@ def capabilities(engine_id: str) -> dict:
         # Any of tempo, key or time signature: the row the forms show them on.
         "musical": any(c.get(key) for key, _ in MUSICAL_CONDITIONING),
         "rework_modes": list(d.rework_modes),
+        "part_swap": {"parts": list(SWAPPABLE), "seconds_max": d.part_swap["seconds_max"]} if d.part_swap else None,
         # Several saved parts fixed in one render (the engine masks them all); else the rooms send one part a job.
         "parts_in_one_pass": "repaint" in d.rework_modes and bool(d.rework),
         "bounds": {"duration": list(d.bound("duration_seconds")), "steps": list(d.bound("steps")),

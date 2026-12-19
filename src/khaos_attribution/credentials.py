@@ -22,8 +22,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from khaos_attribution import parts as P
+
 # The IPTC term C2PA uses for media made by a trained model.
 DIGITAL_SOURCE_TYPE = "http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia"
+# The IPTC term for a piece that holds a recording beside what the model made.
+COMPOSITE_SOURCE_TYPE = "http://cv.iptc.org/newscodes/digitalsourcetype/compositeWithTrainedAlgorithmicMedia"
 KHAOS_ASSERTION = "dev.khaos.provenance"
 # Written beside the current label while verifiers that read only it are in use; read when it is the only one.
 LEGACY_ASSERTION = "org.khaos.provenance"
@@ -50,11 +54,11 @@ TSA_PROBE_S = 2.0
 TSA_RETRY_S = 600.0
 # Record fields that travel inside the file; the prompt and anything about a listener never do.
 RECORD_FIELDS = ("artist_id", "artist_name", "adapter_version", "adapter_hash", "base_model", "base_model_id",
-                 "base_model_licence", "engine_commit", "generation_id", "watermark_id", "register_serial", "timestamp")
+                 "base_model_licence", "engine_commit", "generation_id", "watermark_id", "register_serial", "timestamp", "parts")
 # Compared with the record a room signed from. A field the manifest does not carry was not signed by that version and
 # is not compared; these must always be there.
 AGREEMENT_FIELDS = ("artist_id", "artist_name", "adapter_version", "adapter_hash", "base_model", "base_model_id",
-                    "base_model_licence", "engine_commit", "generation_id", "watermark_id", "timestamp")
+                    "base_model_licence", "engine_commit", "generation_id", "watermark_id", "timestamp", "parts")
 AGREEMENT_REQUIRED = ("artist_id", "adapter_hash")
 
 
@@ -297,15 +301,20 @@ def load_identity(directory: Path | str, *, product: str, organisation: str) -> 
 
 
 def manifest(record: dict, *, product: str, version: str, title: str, mime: str, note: str | None = None) -> dict:
-    """The C2PA manifest for one output: created by a trained model, and Khaos's own record of which one."""
+    """The C2PA manifest for one output: created by a trained model, and Khaos's own record of which one. A piece holding a
+    recording is a composite, with the model's part as an action of its own, so a reader that knows one term finds it."""
     khaos = {"ai_generated": True, "assertion_version": ASSERTION_VERSION,
              **{k: record[k] for k in RECORD_FIELDS if record.get(k) is not None}}
     if note:
         khaos["note"] = note
+    agent, partly = {"name": product, "version": version}, P.disclosure(record)
+    actions = [{"action": "c2pa.created", "digitalSourceType": COMPOSITE_SOURCE_TYPE if partly else DIGITAL_SOURCE_TYPE,
+                "softwareAgent": agent}]
+    if partly:
+        actions.append({"action": "c2pa.edited", "digitalSourceType": DIGITAL_SOURCE_TYPE, "softwareAgent": agent,
+                        "description": partly})
     assertions = [
-        {"label": "c2pa.actions", "data": {"actions": [{
-            "action": "c2pa.created", "digitalSourceType": DIGITAL_SOURCE_TYPE,
-            "softwareAgent": {"name": product, "version": version}}]}},
+        {"label": "c2pa.actions", "data": {"actions": actions}},
         {"label": KHAOS_ASSERTION, "data": khaos},
         {"label": LEGACY_ASSERTION, "data": khaos},
     ]
@@ -465,7 +474,7 @@ def _summarise(reader, out: dict) -> dict:
         data = a.get("data") or {}
         if a.get("label", "").startswith("c2pa.actions"):
             out["ai_generated"] = out["ai_generated"] or any(
-                act.get("digitalSourceType") == DIGITAL_SOURCE_TYPE for act in data.get("actions", []))
+                act.get("digitalSourceType") in (DIGITAL_SOURCE_TYPE, COMPOSITE_SOURCE_TYPE) for act in data.get("actions", []))
         elif a.get("label") in (KHAOS_ASSERTION, LEGACY_ASSERTION):
             found[a["label"]] = data
     out["khaos"] = found.get(KHAOS_ASSERTION) or found.get(LEGACY_ASSERTION)

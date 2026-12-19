@@ -312,6 +312,18 @@
         "extend_chunk_seconds": {"type": ["number", "null"], "exclusiveMinimum": 0}
       }
     },
+    "part_swap": {
+      "type": "object",
+      "description": "How a swap of one part re-renders the piece: how closely it follows on the first try, and on the second when no part came back; whether the first may reuse the piece's own seed; the longest piece, in seconds.",
+      "additionalProperties": false,
+      "required": ["cover_strength", "second_cover_strength", "own_seed", "seconds_max"],
+      "properties": {
+        "cover_strength": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+        "second_cover_strength": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+        "own_seed": {"type": "boolean"},
+        "seconds_max": {"type": "number", "exclusiveMinimum": 0}
+      }
+    },
     "adapter": {
       "type": "object",
       "additionalProperties": false,
