@@ -19,6 +19,8 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
+from khaos_attribution import parts as P
+
 VERIFY_VERSION = 3
 FORMATS = (".wav", ".flac", ".mp3", ".ogg", ".opus", ".m4a", ".aac", ".mp4")
 WATERMARK_THRESHOLD = 0.5
@@ -118,7 +120,7 @@ def read_credentials(path: Path | str) -> dict:
             **({"error": got["error"]} if got.get("error") else {})}
 
 
-def _watermark(audio, sample_rate: int) -> dict:
+def read_watermark(audio, sample_rate: int) -> dict:
     """`audioseal`: the detector heard a mark; `detected`: and its word decodes to a Khaos bucket, or is an ID
     Khaos embedded before buckets."""
     from khaos_attribution.watermark import DERIVED_PAYLOADS, Watermarker, decode_codeword, issued_codewords  # noqa: PLC0415
@@ -198,7 +200,9 @@ def message(kind: str, credentials: dict) -> str:
     an expired one's missing timestamp only when it carries none."""
     text = VERDICTS[kind]
     if kind in ("signed", "expired") and credentials.get("ai_generated"):
-        text = text.replace("claims to come from Khaos.", "claims to come from Khaos and says the audio is AI-generated.")
+        partly = P.holds_a_recording(credentials.get("record"))
+        said = "part of the audio is AI-generated" if partly else "the audio is AI-generated"
+        text = text.replace("claims to come from Khaos.", f"claims to come from Khaos and says {said}.")
     if kind == "expired" and not credentials.get("timestamped"):
         text = text.replace("is past its date,", "is past its date and the file carries no timestamp,")
     return text
@@ -220,7 +224,7 @@ def verify_file(path: Path | str, *, register_url: str | None = None, register_k
         raise FileNotFoundError(path)
     creds = read_credentials(path)
     audio, sample_rate = load_audio(path, max_seconds=MAX_VERIFY_SECONDS)
-    mark = _watermark(audio, sample_rate) if watermark else {"checked": False, "reason": "not asked"}
+    mark = read_watermark(audio, sample_rate) if watermark else {"checked": False, "reason": "not asked"}
     register = (ask_register(register_url, audio, sample_rate, mark.get("watermark_id"), key=register_key,
                              sha256=_file_sha256(path)) if register_url else None)
     record = creds.get("record") or {}
@@ -229,6 +233,8 @@ def verify_file(path: Path | str, *, register_url: str | None = None, register_k
     kind = verdict(creds, mark, register)
     return {"verify_version": VERIFY_VERSION, "file": path.name, "verdict": kind,
             "status": status(kind, creds, mark, register), "message": message(kind, creds),
+            # What the record itself claims is AI-generated, when the piece holds a person's recording.
+            "made_of": P.disclosure(creds.get("record")) if creds.get("intact") else None,
             "content_credentials": creds, "watermark": mark, "register": register}
 
 
@@ -244,6 +250,8 @@ def _line(result: dict) -> str:
                      f"{', time-stamped' if creds['timestamped'] else ''}"
                      f"{f', artist {who}' if who else ''}"
                      f"{', model ' + str(rec['adapter_version']) if rec.get('adapter_version') else ''}")
+        if result.get("made_of"):
+            parts.append(f"  Its record says: {result['made_of']}")
     else:
         parts.append("  Content Credentials: none")
     if mark.get("checked") and mark.get("audioseal") and not mark.get("detected"):

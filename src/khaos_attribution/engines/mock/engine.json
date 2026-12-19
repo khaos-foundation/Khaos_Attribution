@@ -95,8 +95,15 @@
     "retake",
     "repaint",
     "extend",
-    "audio2audio"
+    "audio2audio",
+    "part_swap"
   ],
+  "part_swap": {
+    "cover_strength": 0.6,
+    "second_cover_strength": 0.3,
+    "own_seed": true,
+    "seconds_max": 120
+  },
   "adapter": {
     "type": "mock",
     "filenames": [

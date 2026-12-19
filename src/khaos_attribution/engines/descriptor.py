@@ -152,6 +152,12 @@ class Descriptor:
         return copy.deepcopy(dict(self.doc.get("rework") or {}))
 
     @property
+    def part_swap(self) -> dict:
+        """How closely a swap's re-render follows the piece, on each try, and the longest piece; empty when the engine
+        swaps no part."""
+        return dict(self.doc.get("part_swap") or {})
+
+    @property
     def weights(self) -> list:
         return list(self.doc["weights"])
 
@@ -220,6 +226,8 @@ def validate_descriptor(doc: dict) -> dict:
         # A recipe's name travels on a command line and into a run's record.
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}", name):
             raise DescriptorError(f"engine descriptor: recipe name {name!r} is not a plain token")
+    if ("part_swap" in (doc.get("rework_modes") or [])) != bool(doc.get("part_swap")):
+        raise DescriptorError("engine descriptor: part_swap is a rework mode exactly when its block says how")
     keys = doc.get("render_setting_keys") or []
     for name, v in doc["variants"].items():
         missing = [k for k in keys if k not in v["render"]]

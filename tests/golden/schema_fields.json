@@ -277,6 +277,30 @@
    ],
    "shape": "b9667df0668a504703f8e8fbd106031571ce4a47419a93440c562abc75597eb3",
    "version": "1.0.0"
+  },
+  {
+   "fields": [
+    "adapter_hash",
+    "adapter_version",
+    "artist_id",
+    "artist_name",
+    "base_model",
+    "base_model_id",
+    "base_model_licence",
+    "engine_commit",
+    "generation_mode",
+    "parts",
+    "parts[].generation_id",
+    "parts[].origin",
+    "parts[].part",
+    "prompt",
+    "schema_version",
+    "source_generation_id",
+    "timestamp",
+    "watermark_id"
+   ],
+   "shape": "47552e31b6fdd05c7252fb52707faf8b7c7486d725473b5f41fda8b9dbaa8d1b",
+   "version": "1.1.0"
   }
  ],
  "tombstone": [
