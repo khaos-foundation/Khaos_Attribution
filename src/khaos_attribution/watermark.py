@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 import os
-import threading
+import time
 
 os.environ.setdefault("NO_TORCH_COMPILE", "1")
 
@@ -118,21 +118,44 @@ def legacy_watermark_ids() -> frozenset:
 _SAMPLE_RATE = 16000  # AudioSeal-native
 
 # Model cache is process-global: the models are stateless once loaded.
-_MODELS_LOCK = threading.Lock()
 _MODELS = None
+# A build can still come out empty beside a load that does not take the model lock: tried again a few times.
+LOAD_TRIES = 3
+LOAD_WAIT_S = 1.0
+
+
+class WatermarkModelsEmpty(RuntimeError):
+    """AudioSeal kept building with weights on the meta device: it can neither mark nor read a mark."""
 
 
 def _load_models():
+    """The generator and detector, built once under the model lock; a pair with an empty weight is never kept."""
     global _MODELS
-    with _MODELS_LOCK:
-        if _MODELS is None:
+    if _MODELS is not None:
+        return _MODELS
+    from khaos_attribution import model_loading
+
+    with model_loading.building("AudioSeal"):
+        for attempt in range(1, LOAD_TRIES + 1):
+            if _MODELS is not None:
+                break  # built by the thread this one waited for
             from audioseal import AudioSeal
 
             log.info("Loading AudioSeal 16-bit generator + detector")
-            _MODELS = (
+            pair = (
                 AudioSeal.load_generator("audioseal_wm_16bits"),
                 AudioSeal.load_detector("audioseal_detector_16bits"),
             )
+            empty = model_loading.empty_tensors(*pair)
+            if not empty:
+                _MODELS = pair
+                break
+            log.warning("AudioSeal built with %d weights empty beside another model's load: try %d of %d",
+                        empty, attempt, LOAD_TRIES)
+            if attempt < LOAD_TRIES:
+                time.sleep(LOAD_WAIT_S)
+        else:
+            raise WatermarkModelsEmpty(f"AudioSeal built with weights empty {LOAD_TRIES} times: it marks and reads nothing")
         return _MODELS
 
 

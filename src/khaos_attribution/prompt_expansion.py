@@ -392,8 +392,10 @@ class TextEmbedder:
                     device = ("cuda" if torch.cuda.is_available()
                               else "mps" if getattr(torch.backends, "mps", None)
                               and torch.backends.mps.is_available() else "cpu")
-                tokenizer = AutoTokenizer.from_pretrained(str(self.model_dir))
-                model = AutoModel.from_pretrained(str(self.model_dir)).to(device).eval()
+                from khaos_attribution import model_loading  # noqa: PLC0415
+                with model_loading.building("the prompt expander's text model"):
+                    tokenizer = AutoTokenizer.from_pretrained(str(self.model_dir))
+                    model = AutoModel.from_pretrained(str(self.model_dir)).to(device).eval()
                 self._pair = (model, tokenizer)
             return self._pair
 

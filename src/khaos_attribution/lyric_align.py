@@ -93,8 +93,11 @@ def _model_and_labels():
     with _MODEL_LOCK:
         if _MODEL is None:
             import torchaudio  # noqa: PLC0415
+
+            from khaos_attribution import model_loading  # noqa: PLC0415
             bundle = torchaudio.pipelines.WAV2VEC2_ASR_BASE_960H
-            _MODEL = (bundle.get_model().eval(), bundle.get_labels(), bundle.sample_rate)
+            with model_loading.building("the lyric aligner"):
+                _MODEL = (bundle.get_model().eval(), bundle.get_labels(), bundle.sample_rate)
         return _MODEL
 
 

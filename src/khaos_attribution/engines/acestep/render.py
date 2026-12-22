@@ -13,6 +13,7 @@ import os
 import random
 from pathlib import Path
 
+from khaos_attribution import model_loading
 from khaos_attribution.engines.acestep import DESCRIPTOR
 
 from khaos_attribution.engines.render import RenderCancelled, RenderFailed, RenderRequest, RenderResult  # noqa: E402,F401
@@ -347,7 +348,7 @@ class AceStepRenderer:
         if variant == "base":
             path = self.base_checkpoint_path()
             config_path = path.name if path.parent == self.checkpoints_root().resolve() else str(path)
-        with _hub_offline(variant == "base"):
+        with _hub_offline(variant == "base"), model_loading.building(f"ACE-Step {variant}"):
             status, ok = handler.initialize_service(**self._init_kwargs(config_path))
         if not ok:
             what = "ACE-Step base checkpoint" if variant == "base" else "ACE-Step"
@@ -415,10 +416,14 @@ class AceStepRenderer:
         loaded, name = self._loaded[variant], adapter_path.parent.name
         if self._active[variant] != name:
             if loaded:
-                self._check(handler.unload_lora(), "Unloading the previous adapter")
+                with model_loading.building(f"ACE-Step {variant}, its adapter taken off"):
+                    status = handler.unload_lora()
+                self._check(status, "Unloading the previous adapter")
                 loaded.clear()
                 self._active[variant] = None
-            self._check(handler.add_lora(str(adapter_path), adapter_name=name), f"Loading adapter {name!r}")
+            with model_loading.building(f"adapter {name!r}"):
+                status = handler.add_lora(str(adapter_path), adapter_name=name)
+            self._check(status, f"Loading adapter {name!r}")
             loaded.add(name)
             self._active[variant] = name
         self._check(handler.set_use_lora(True), "Enabling adapter")

@@ -10,7 +10,8 @@ import pytest
 from khaos_attribution.engines.worker_process import LINUX_ONLY, POSIX_ONLY
 
 # Packages only a room's or an engine's environment holds: a test that cannot import one of these, by this name, may skip.
-ALLOWED_MISSING = ("torch", "torchaudio", "librosa", "huggingface_hub", "huggingface_hub.constants")
+ALLOWED_MISSING = ("torch", "torchaudio", "librosa", "huggingface_hub", "huggingface_hub.constants", "accelerate",
+                   "transformers.integrations.accelerate")
 # Every other reason, word for word: a tool or a file a machine may lack, and the tests of another platform.
 ALLOWED_REASONS = ("torchaudio aligner not installed", "ffmpeg unavailable", "FFmpeg is not installed", "no ffmpeg",
                    "the base model's config is not in this machine's cache", "no ACE-Step checkout beside this one",
