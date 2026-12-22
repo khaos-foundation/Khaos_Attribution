@@ -34,7 +34,7 @@ gate_cmd() {
 }
 
 # Every package the torch run needs; tests/conftest.py's TORCH_RUN_NEEDS names the same, and a test holds them equal.
-TORCH_RUN_NEEDS="torch torchaudio librosa huggingface_hub soundfile"
+TORCH_RUN_NEEDS="torch torchaudio librosa huggingface_hub soundfile accelerate transformers"
 
 has_torch() {
   [ -x "$1" ] && "$1" -c 'import importlib.util as u, sys; sys.exit(not all(u.find_spec(m) for m in sys.argv[1:]))' \
