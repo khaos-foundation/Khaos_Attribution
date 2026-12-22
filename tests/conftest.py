@@ -19,7 +19,8 @@ ALLOWED_REASONS = ("torchaudio aligner not installed", "ffmpeg unavailable", "FF
                    "no Python 3.11 with numpy and jsonschema on this machine to import the contract under",
                    "needs macOS's hdiutil to make an exFAT drive", POSIX_ONLY, LINUX_ONLY)
 # gate.sh torch needs these all; only the register's own package may be missing, as the pytest gate runs its test.
-TORCH_RUN_NEEDS = ("torch", "torchaudio", "librosa", "huggingface_hub", "huggingface_hub.constants", "soundfile")
+TORCH_RUN_NEEDS = ("torch", "torchaudio", "librosa", "huggingface_hub", "huggingface_hub.constants", "soundfile",
+                   "accelerate", "transformers", "transformers.integrations.accelerate")
 if os.environ.get("KHAOS_TORCH_RUN") == "1":
     ALLOWED_MISSING = tuple(m for m in ALLOWED_MISSING if m not in TORCH_RUN_NEEDS) + ("opentimestamps",)
     ALLOWED_REASONS = tuple(r for r in ALLOWED_REASONS if r != "torchaudio aligner not installed")

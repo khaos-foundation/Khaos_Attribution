@@ -122,10 +122,60 @@ def test_a_swap_left_in_place_is_undone_before_the_next_build(stub_audioseal):
     first.__exit__(None, None, None)
     second.__exit__(None, None, None)
     assert ML.patch_active()
-    before = ML.leaks_undone()
+    before = ML.swaps_undone()
     pair = W._load_models()
     assert ML.empty_tensors(*pair) == 0
-    assert ML.leaks_undone() == before + 1 and not ML.patch_active()
+    assert ML.swaps_undone() == before + 1 and not ML.patch_active()
+
+
+def _not_found_swap(module, name, param):
+    """A swap that keeps torch's own method where the closure walk cannot reach it."""
+    _GENUINE["register_parameter"](module, name, param)
+
+
+_GENUINE = {}
+
+
+def test_a_swap_whose_own_method_cannot_be_found_is_said_once_and_every_load_goes_on(stub_audioseal, monkeypatch,
+                                                                                      caplog):
+    """building() never raises: a swap with torch's own out of reach is named once, and the loads behind it still run."""
+    _GENUINE["register_parameter"] = nn.Module.register_parameter
+    monkeypatch.setattr(ML, "_own", None)
+    monkeypatch.setattr(ML, "_unfound_said", False, raising=False)
+    nn.Module.register_parameter = _not_found_swap
+    with caplog.at_level("ERROR", logger=ML.log.name):
+        pair = W._load_models()
+        with ML.building("a second load"):
+            pass
+    assert ML.empty_tensors(*pair) == 0
+    said = [r for r in caplog.records if "cannot be found" in r.getMessage()]
+    assert len(said) == 1
+
+
+@pytest.mark.parametrize("window", ["transformers", "accelerate"])
+def test_torch_own_is_found_behind_a_real_window_held_open_on_another_thread(stub_audioseal, monkeypatch, window):
+    """The closure walk reaches torch's own behind the real libraries' swap, and a locked build beside it is whole."""
+    own = {n: nn.Module.__dict__[n] for n in ML._PATCHED}
+    monkeypatch.setattr(ML, "_own", None)
+    entered, release = threading.Event(), threading.Event()
+
+    def hold():
+        with WINDOWS[window]():
+            entered.set()
+            release.wait(10)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    try:
+        assert entered.wait(10) and ML.patch_active()
+        assert ML._torch_own() == own
+        before = ML.swaps_undone()
+        pair = W._load_models()
+        assert ML.empty_tensors(*pair) == 0 and ML.swaps_undone() == before + 1
+    finally:
+        release.set()
+        holder.join(10)
+    assert not ML.patch_active()
 
 
 def test_a_pair_built_empty_is_never_kept(stub_audioseal, monkeypatch):

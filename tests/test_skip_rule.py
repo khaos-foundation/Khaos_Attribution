@@ -91,7 +91,7 @@ def test_the_gate_looks_for_an_interpreter_with_every_package_the_torch_run_need
     probe = re.search(r'^TORCH_RUN_NEEDS="([^"]*)"', gate, re.M)
     listed = re.search(r"^TORCH_RUN_NEEDS = \(([^)]*)\)", CONFTEST.read_text(encoding="utf-8"), re.M)
     assert probe and listed
-    assert set(probe.group(1).split()) == set(re.findall(r'"([\w.]+)"', listed.group(1))) - {"huggingface_hub.constants"}
+    assert set(probe.group(1).split()) == {n.split(".")[0] for n in re.findall(r'"([\w.]+)"', listed.group(1))}
 
 
 def test_the_torch_run_lets_only_the_register_machines_packages_be_missing(tmp_path):
