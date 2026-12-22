@@ -78,7 +78,11 @@ Every room finishes a piece through `khaos_attribution.finishing.finish`, in thi
 1. **Level.** One gain to -14 LUFS, less where the true peak would pass -1 dBTP less `MARK_HEADROOM_DB` (0.5 dB), the
    room kept for the peak the mark adds. Never a limiter.
 2. **Mark.** `embed_verified`, its strengths and what it accepts unchanged. With `as_pcm16` each strength is rounded to
-   the 16-bit samples the file will hold before the ID is read, so the ID is read from exactly what is kept.
+   the 16-bit samples the file will hold before the ID is read, so the ID is read from exactly what is kept. Only where
+   no strength reads, the mark is worked out on a copy of the host 3, 6 and 9 dB quieter (`QUIET_COPY_DB`), scaled
+   back up by the same and tried at the same strengths, read the same way: the least drop that reads clean is kept,
+   else the least that reads corrected, and a warning names it. `Finished.mark_copy_db` carries that drop (None for a
+   mark worked out on the host). A piece that reads at any strength of its own mark is made exactly as before.
 3. **Measure.** Loudness and true peak of the marked samples, against their targets (`on_target`, `under_ceiling`). A
    miss is reported and the audio is left alone.
 

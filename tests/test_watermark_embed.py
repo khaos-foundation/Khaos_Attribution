@@ -131,3 +131,103 @@ def test_as_pcm16_reads_the_id_from_the_samples_a_file_will_hold(monkeypatch):
     assert plain[1] == rounded[1] == 1.5
     assert np.array_equal(rounded[0], W.pcm16(plain[0]) / np.float32(32768)) and not np.array_equal(rounded[0], plain[0])
     assert all(np.array_equal(a * 32768, np.rint(a * 32768)) for a in read[2:])
+
+
+class _NotingGenerator(_Generator):
+    """A delta of 1e-3 whatever it is given, noting the level of each host it marks."""
+
+    def __init__(self):
+        self.levels = []
+
+    def get_watermark(self, x, sample_rate=None, message=None):
+        self.levels.append(float(x.abs().max()))
+        return super().get_watermark(x, sample_rate, message)
+
+
+class _HostDetector(_Detector):
+    """_Detector over a host held at ``HOST``: the mark's strength is what the audio carries above it."""
+
+    def detector(self, x):
+        return super().detector(x - HOST)
+
+
+HOST = 0.1
+
+
+def _copies(monkeypatch, needs, needs_one=None):
+    generator = _NotingGenerator()
+    detector = _HostDetector(needs, needs if needs_one is None else needs_one)
+    monkeypatch.setattr(W, "_load_models", lambda: (generator, detector))
+    return generator
+
+
+def _host():
+    return np.full((SR, 2), HOST, dtype=np.float32)
+
+
+def test_where_no_strength_reads_the_mark_is_worked_out_on_a_quieter_copy_and_scaled_back(monkeypatch, caplog):
+    """No strength of the host's own mark reads, so the copies are tried from the least drop: 3 dB reads at none, 6 dB
+    reads clean at 2.0, and the mark kept is the 6 dB copy's scaled back up by 6 dB."""
+    generator = _copies(monkeypatch, needs=3.0)
+    with caplog.at_level("WARNING"):
+        marked, strength = W.Watermarker.embed_verified(_host(), SR, WATERMARK_ID, require_readback=True)
+    assert generator.levels == pytest.approx([HOST, HOST * 10 ** (-3 / 20), HOST * 10 ** (-6 / 20)])
+    assert strength == 2.0 and np.allclose(marked, HOST + 2.0 * 1e-3 * 10 ** (6 / 20), atol=1e-6)
+    assert W.Watermarker.detect_array(marked, SR)[1:] == (WATERMARK_ID, False)
+    assert W.Watermarker.embed_verified(_host(), SR, WATERMARK_ID).copy_db == 6.0
+    assert "6 dB quieter" in caplog.text and "does not read back at strength" not in caplog.text
+
+
+def test_a_later_copy_that_reads_clean_is_kept_over_an_earlier_one_read_corrected(monkeypatch):
+    """The 3 dB copy reads only with one bit corrected and the 6 dB copy reads clean: the clean one is kept, and no
+    copy past it is worked out."""
+    generator = _copies(monkeypatch, needs=3.0, needs_one=2.5)
+    mark = W.Watermarker.embed_verified(_host(), SR, WATERMARK_ID)
+    assert generator.levels == pytest.approx([HOST, HOST * 10 ** (-3 / 20), HOST * 10 ** (-6 / 20)])
+    assert mark.copy_db == 6.0 and mark[1] == 2.0
+    assert W.Watermarker.detect_array(mark[0], SR)[1:] == (WATERMARK_ID, False)
+
+
+def test_where_every_copy_reads_only_corrected_the_least_drop_is_kept(monkeypatch, caplog):
+    """No copy reads clean: all three are tried and the least drop's corrected read is kept, its warning saying so."""
+    generator = _copies(monkeypatch, needs=100.0, needs_one=2.5)
+    with caplog.at_level("WARNING"):
+        marked, strength = mark = W.Watermarker.embed_verified(_host(), SR, WATERMARK_ID, require_readback=True)
+    assert len(generator.levels) == 4 and mark.copy_db == 3.0 and strength == 2.0
+    assert np.allclose(marked, HOST + 2.0 * 1e-3 * 10 ** (3 / 20), atol=1e-6)
+    assert W.Watermarker.detect_array(marked, SR)[1:] == (WATERMARK_ID, True)
+    assert "reads back corrected only from a mark worked out 3 dB quieter" in caplog.text
+
+
+def test_a_mark_that_reads_on_the_host_itself_makes_no_copy(monkeypatch):
+    """A mark that reads clean or corrected at any strength is the host's own, worked out once, as before the copies."""
+    for needs, needs_one, expected in ((1.4, None, 1.5), (10.0, 1.4, 2.0)):
+        generator = _copies(monkeypatch, needs, needs_one)
+        marked, strength = mark = W.Watermarker.embed_verified(_host(), SR, WATERMARK_ID)
+        assert generator.levels == pytest.approx([HOST]) and strength == expected and mark.copy_db is None
+        assert np.allclose(marked, HOST + expected * 1e-3, atol=1e-6)
+
+
+def test_where_no_copy_reads_either_the_hosts_strongest_mark_is_kept_or_refused(monkeypatch, caplog):
+    """Every copy is tried and none reads: the host's own strongest mark is kept with its warning, or refused."""
+    generator = _copies(monkeypatch, needs=100.0)
+    with caplog.at_level("WARNING"):
+        marked, strength = mark = W.Watermarker.embed_verified(_host(), SR, WATERMARK_ID)
+    assert len(generator.levels) == 1 + len(W.Watermarker.QUIET_COPY_DB) == 4 and mark.copy_db is None
+    assert strength == 2.0 and np.allclose(marked, HOST + 2e-3, atol=1e-6)
+    assert "does not read back at strength 2.0" in caplog.text and "quieter" not in caplog.text
+    with pytest.raises(W.WatermarkUnreadable):
+        W.Watermarker.embed_verified(_host(), SR, WATERMARK_ID, require_readback=True)
+
+
+def test_a_mark_unpacks_as_the_pair_it_always_was_and_survives_a_pickle():
+    """Callers that unpack (marked, strength) are unchanged, and a Mark sent to another process keeps its copy's drop."""
+    import copy
+    import pickle
+
+    mark = W.Mark(np.ones((4, 2), dtype=np.float32), 1.5, 6.0)
+    marked, strength = mark
+    assert strength == 1.5 and len(mark) == 2 and mark[1] == 1.5
+    for back in (pickle.loads(pickle.dumps(mark)), copy.copy(mark), copy.deepcopy(mark)):
+        assert back.copy_db == 6.0 and back[1] == 1.5 and np.array_equal(back[0], marked)
+    assert W.Mark(marked, 1.0).copy_db is None
