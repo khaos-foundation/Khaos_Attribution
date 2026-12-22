@@ -172,6 +172,19 @@ def pcm16(audio):
     return np.clip(np.rint(np.asarray(audio, dtype=np.float64) * 32768.0), -32768, 32767).astype(np.int16)
 
 
+class Mark(tuple):
+    """(marked audio, strength), as embed_verified returns it, with ``copy_db``: the drop of the quieter copy the mark
+    was worked out on, None for a mark worked out on the host itself."""
+
+    def __new__(cls, marked, strength, copy_db=None):
+        mark = super().__new__(cls, (marked, strength))
+        mark.copy_db = copy_db
+        return mark
+
+    def __getnewargs__(self):
+        return (*self, self.copy_db)
+
+
 class WatermarkUnreadable(RuntimeError):
     """The id read back at no strength, and the caller asked for a mark that does."""
 
@@ -197,8 +210,8 @@ class Watermarker:
     # of the message at the default strength, one more than the code corrects; 1.5 has read back clean where 1.0
     # did not, and the mark then still sits about 30 dB under the music.
     STRENGTHS = (1.0, 1.5, 2.0)
-    # Where no strength reads, the mark is worked out on a copy of the host this many dB quieter and scaled back up,
-    # first the least: on loud, dense hosts its bits can read where the host's own mark loses two or more.
+    # Where no strength reads, the mark is worked out on a copy of the host this many dB quieter and scaled back up:
+    # on loud, dense hosts its bits can read where the host's own mark loses two or more.
     QUIET_COPY_DB = (3.0, 6.0, 9.0)
 
     @staticmethod
@@ -209,8 +222,8 @@ class Watermarker:
     @staticmethod
     def embed_verified(audio, sample_rate: int, watermark_id: int, *, require_readback: bool = False,
                        as_pcm16: bool = False):
-        """(marked audio, strength): the first strength whose id reads clean, else the strongest read corrected, else
-        the same from each quieter copy in turn, else the strongest with a warning (or, with require_readback, a raise).
+        """A Mark: the first strength whose id reads clean, else the strongest read corrected; else the least quieter
+        copy that reads clean, else the least read corrected; else the strongest, warned (require_readback: a raise).
         With as_pcm16 each strength is rounded to the 16-bit samples a file will hold before it is read."""
         audio = _framed(audio)
         import torch
@@ -221,20 +234,26 @@ class Watermarker:
         read, marked = _strongest_read(wav, _mark_waveform(generator, wav, sample_rate, message), sample_rate,
                                        watermark_id, as_pcm16)
         if read:
-            return read
+            return Mark(*read[:2])
+        copied = None
         for drop_db in Watermarker.QUIET_COPY_DB:
             read, _ = _strongest_read(wav, _mark_waveform(generator, wav, sample_rate, message, drop_db), sample_rate,
                                       watermark_id, as_pcm16)
-            if read:
-                log.warning("watermark %d reads back only from a mark worked out %g dB quieter, at strength %s",
-                            watermark_id, drop_db, read[1])
-                return read
+            if read and (copied is None or copied[1][2] and not read[2]):
+                copied = (drop_db, read)
+            if copied and not copied[1][2]:
+                break
+        if copied:
+            drop_db, (marked, strength, corrected) = copied
+            log.warning("watermark %d reads back%s only from a mark worked out %g dB quieter, at strength %s",
+                        watermark_id, " corrected" if corrected else "", drop_db, strength)
+            return Mark(marked, strength, drop_db)
         if require_readback:
             raise WatermarkUnreadable(f"watermark {watermark_id} does not read back at any strength up to "
                                       f"{Watermarker.STRENGTHS[-1]}")
         log.warning("watermark %d does not read back at strength %s; the strongest mark is kept",
                     watermark_id, Watermarker.STRENGTHS[-1])
-        return marked, Watermarker.STRENGTHS[-1]
+        return Mark(marked, Watermarker.STRENGTHS[-1])
 
     @staticmethod
     def detect_array(audio, sample_rate: int) -> tuple[float, int | None, bool]:
@@ -278,8 +297,8 @@ def _mark_waveform(generator, wav, sample_rate: int, message, drop_db: float = 0
 
 
 def _strongest_read(wav, delta, sample_rate: int, watermark_id: int, as_pcm16: bool):
-    """((marked, strength) or None, the strongest marked audio): the first strength that reads clean, else the
-    strongest that reads corrected, else None."""
+    """((marked, strength, corrected?) or None, the strongest marked audio): the first strength that reads clean, else
+    the strongest that reads corrected, else None."""
     marked = corrected_read = None
     for strength in Watermarker.STRENGTHS:
         marked = (wav + strength * delta).clamp(-1.0, 1.0).T.contiguous().numpy()
@@ -287,9 +306,9 @@ def _strongest_read(wav, delta, sample_rate: int, watermark_id: int, as_pcm16: b
             marked = (pcm16(marked) / 32768.0).astype(marked.dtype)
         _, read, corrected = Watermarker.detect_array(marked, sample_rate)
         if read == watermark_id and not corrected:
-            return (marked, strength), marked
+            return (marked, strength, False), marked
         if read == watermark_id:
-            corrected_read = (marked, strength)
+            corrected_read = (marked, strength, True)
     return corrected_read, marked
 
 

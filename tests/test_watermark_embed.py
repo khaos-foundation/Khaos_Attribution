@@ -174,15 +174,37 @@ def test_where_no_strength_reads_the_mark_is_worked_out_on_a_quieter_copy_and_sc
     assert generator.levels == pytest.approx([HOST, HOST * 10 ** (-3 / 20), HOST * 10 ** (-6 / 20)])
     assert strength == 2.0 and np.allclose(marked, HOST + 2.0 * 1e-3 * 10 ** (6 / 20), atol=1e-6)
     assert W.Watermarker.detect_array(marked, SR)[1:] == (WATERMARK_ID, False)
+    assert W.Watermarker.embed_verified(_host(), SR, WATERMARK_ID).copy_db == 6.0
     assert "6 dB quieter" in caplog.text and "does not read back at strength" not in caplog.text
+
+
+def test_a_later_copy_that_reads_clean_is_kept_over_an_earlier_one_read_corrected(monkeypatch):
+    """The 3 dB copy reads only with one bit corrected and the 6 dB copy reads clean: the clean one is kept, and no
+    copy past it is worked out."""
+    generator = _copies(monkeypatch, needs=3.0, needs_one=2.5)
+    mark = W.Watermarker.embed_verified(_host(), SR, WATERMARK_ID)
+    assert generator.levels == pytest.approx([HOST, HOST * 10 ** (-3 / 20), HOST * 10 ** (-6 / 20)])
+    assert mark.copy_db == 6.0 and mark[1] == 2.0
+    assert W.Watermarker.detect_array(mark[0], SR)[1:] == (WATERMARK_ID, False)
+
+
+def test_where_every_copy_reads_only_corrected_the_least_drop_is_kept(monkeypatch, caplog):
+    """No copy reads clean: all three are tried and the least drop's corrected read is kept, its warning saying so."""
+    generator = _copies(monkeypatch, needs=100.0, needs_one=2.5)
+    with caplog.at_level("WARNING"):
+        marked, strength = mark = W.Watermarker.embed_verified(_host(), SR, WATERMARK_ID, require_readback=True)
+    assert len(generator.levels) == 4 and mark.copy_db == 3.0 and strength == 2.0
+    assert np.allclose(marked, HOST + 2.0 * 1e-3 * 10 ** (3 / 20), atol=1e-6)
+    assert W.Watermarker.detect_array(marked, SR)[1:] == (WATERMARK_ID, True)
+    assert "reads back corrected only from a mark worked out 3 dB quieter" in caplog.text
 
 
 def test_a_mark_that_reads_on_the_host_itself_makes_no_copy(monkeypatch):
     """A mark that reads clean or corrected at any strength is the host's own, worked out once, as before the copies."""
     for needs, needs_one, expected in ((1.4, None, 1.5), (10.0, 1.4, 2.0)):
         generator = _copies(monkeypatch, needs, needs_one)
-        marked, strength = W.Watermarker.embed_verified(_host(), SR, WATERMARK_ID)
-        assert generator.levels == pytest.approx([HOST]) and strength == expected
+        marked, strength = mark = W.Watermarker.embed_verified(_host(), SR, WATERMARK_ID)
+        assert generator.levels == pytest.approx([HOST]) and strength == expected and mark.copy_db is None
         assert np.allclose(marked, HOST + expected * 1e-3, atol=1e-6)
 
 
@@ -190,9 +212,22 @@ def test_where_no_copy_reads_either_the_hosts_strongest_mark_is_kept_or_refused(
     """Every copy is tried and none reads: the host's own strongest mark is kept with its warning, or refused."""
     generator = _copies(monkeypatch, needs=100.0)
     with caplog.at_level("WARNING"):
-        marked, strength = W.Watermarker.embed_verified(_host(), SR, WATERMARK_ID)
-    assert len(generator.levels) == 1 + len(W.Watermarker.QUIET_COPY_DB) == 4
+        marked, strength = mark = W.Watermarker.embed_verified(_host(), SR, WATERMARK_ID)
+    assert len(generator.levels) == 1 + len(W.Watermarker.QUIET_COPY_DB) == 4 and mark.copy_db is None
     assert strength == 2.0 and np.allclose(marked, HOST + 2e-3, atol=1e-6)
     assert "does not read back at strength 2.0" in caplog.text and "quieter" not in caplog.text
     with pytest.raises(W.WatermarkUnreadable):
         W.Watermarker.embed_verified(_host(), SR, WATERMARK_ID, require_readback=True)
+
+
+def test_a_mark_unpacks_as_the_pair_it_always_was_and_survives_a_pickle():
+    """Callers that unpack (marked, strength) are unchanged, and a Mark sent to another process keeps its copy's drop."""
+    import copy
+    import pickle
+
+    mark = W.Mark(np.ones((4, 2), dtype=np.float32), 1.5, 6.0)
+    marked, strength = mark
+    assert strength == 1.5 and len(mark) == 2 and mark[1] == 1.5
+    for back in (pickle.loads(pickle.dumps(mark)), copy.copy(mark), copy.deepcopy(mark)):
+        assert back.copy_db == 6.0 and back[1] == 1.5 and np.array_equal(back[0], marked)
+    assert W.Mark(marked, 1.0).copy_db is None
