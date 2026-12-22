@@ -197,6 +197,9 @@ class Watermarker:
     # of the message at the default strength, one more than the code corrects; 1.5 has read back clean where 1.0
     # did not, and the mark then still sits about 30 dB under the music.
     STRENGTHS = (1.0, 1.5, 2.0)
+    # Where no strength reads, the mark is worked out on a copy of the host this many dB quieter and scaled back up,
+    # first the least: on loud, dense hosts its bits can read where the host's own mark loses two or more.
+    QUIET_COPY_DB = (3.0, 6.0, 9.0)
 
     @staticmethod
     def embed_array(audio, sample_rate: int, watermark_id: int, *, require_readback: bool = False):
@@ -206,34 +209,26 @@ class Watermarker:
     @staticmethod
     def embed_verified(audio, sample_rate: int, watermark_id: int, *, require_readback: bool = False,
                        as_pcm16: bool = False):
-        """(marked audio, strength): the first strength whose id reads back clean, else the strongest whose id reads
-        back corrected, else the strongest with a warning, since a present mark whose id cannot be read is still a
-        mark; with require_readback that last case raises WatermarkUnreadable instead. With as_pcm16 each strength is
-        rounded to the 16-bit samples a file will hold before it is read, so the id is read from those very samples."""
+        """(marked audio, strength): the first strength whose id reads clean, else the strongest read corrected, else
+        the same from each quieter copy in turn, else the strongest with a warning (or, with require_readback, a raise).
+        With as_pcm16 each strength is rounded to the 16-bit samples a file will hold before it is read."""
         audio = _framed(audio)
         import torch
-        import torchaudio
 
         generator, _ = _load_models()
         wav = torch.from_numpy(audio).float().T  # (channels, frames)
-        mono = wav.mean(dim=0, keepdim=True).unsqueeze(0)  # (1, 1, T)
         message = torch.tensor([[(watermark_id >> (15 - i)) & 1 for i in range(16)]])
-        mono16 = torchaudio.functional.resample(mono, sample_rate, _SAMPLE_RATE)
-        with torch.inference_mode():
-            delta16 = generator.get_watermark(mono16, _SAMPLE_RATE, message=message)
-        delta = torchaudio.functional.resample(delta16, _SAMPLE_RATE, sample_rate)[0, 0][: wav.shape[-1]]
-        marked = corrected_read = None
-        for strength in Watermarker.STRENGTHS:
-            marked = (wav + strength * delta).clamp(-1.0, 1.0).T.contiguous().numpy()
-            if as_pcm16:
-                marked = (pcm16(marked) / 32768.0).astype(marked.dtype)
-            _, read, corrected = Watermarker.detect_array(marked, sample_rate)
-            if read == watermark_id and not corrected:
-                return marked, strength
-            if read == watermark_id:
-                corrected_read = (marked, strength)
-        if corrected_read:
-            return corrected_read
+        read, marked = _strongest_read(wav, _mark_waveform(generator, wav, sample_rate, message), sample_rate,
+                                       watermark_id, as_pcm16)
+        if read:
+            return read
+        for drop_db in Watermarker.QUIET_COPY_DB:
+            read, _ = _strongest_read(wav, _mark_waveform(generator, wav, sample_rate, message, drop_db), sample_rate,
+                                      watermark_id, as_pcm16)
+            if read:
+                log.warning("watermark %d reads back only from a mark worked out %g dB quieter, at strength %s",
+                            watermark_id, drop_db, read[1])
+                return read
         if require_readback:
             raise WatermarkUnreadable(f"watermark {watermark_id} does not read back at any strength up to "
                                       f"{Watermarker.STRENGTHS[-1]}")
@@ -266,6 +261,36 @@ class Watermarker:
             if likely:
                 return whole, max(likely, key=lambda r: r[0])
         return whole, max(readings, key=lambda r: r[0])
+
+
+def _mark_waveform(generator, wav, sample_rate: int, message, drop_db: float = 0.0):
+    """AudioSeal's mark for the host's mono mix at the host's rate, worked out drop_db quieter and scaled back."""
+    import torch
+    import torchaudio
+
+    scale = 10 ** (-drop_db / 20)
+    mono = (wav * scale if drop_db else wav).mean(dim=0, keepdim=True).unsqueeze(0)  # (1, 1, T)
+    mono16 = torchaudio.functional.resample(mono, sample_rate, _SAMPLE_RATE)
+    with torch.inference_mode():
+        delta16 = generator.get_watermark(mono16, _SAMPLE_RATE, message=message)
+    delta = torchaudio.functional.resample(delta16, _SAMPLE_RATE, sample_rate)[0, 0][: wav.shape[-1]]
+    return delta / scale if drop_db else delta
+
+
+def _strongest_read(wav, delta, sample_rate: int, watermark_id: int, as_pcm16: bool):
+    """((marked, strength) or None, the strongest marked audio): the first strength that reads clean, else the
+    strongest that reads corrected, else None."""
+    marked = corrected_read = None
+    for strength in Watermarker.STRENGTHS:
+        marked = (wav + strength * delta).clamp(-1.0, 1.0).T.contiguous().numpy()
+        if as_pcm16:
+            marked = (pcm16(marked) / 32768.0).astype(marked.dtype)
+        _, read, corrected = Watermarker.detect_array(marked, sample_rate)
+        if read == watermark_id and not corrected:
+            return (marked, strength), marked
+        if read == watermark_id:
+            corrected_read = (marked, strength)
+    return corrected_read, marked
 
 
 # A recording is read in windows of this length, so memory does not grow with its length; a tail shorter than
