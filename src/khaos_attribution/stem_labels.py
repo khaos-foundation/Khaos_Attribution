@@ -31,11 +31,14 @@ BEAT_MODEL_SHA256 = "8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8e
 
 # The tempo rule: each half of the piece reads within this share of the whole.
 HALVES_AGREE = 0.02
-# A reading this close to half or double the requested tempo is taken at the requested one's octave.
+# A reading this close to half or double the requested tempo is taken at the requested one's octave; a fast one this
+# close to the request itself is believed.
 OCTAVE_NEAR = 0.04
 # How tightly the beats hold one tempo from start to end (1 is exactly) before a loop may be made of it.
 STEADY = 0.9
 BPM_BOUND = (30.0, 300.0)
+# Heard faster than this, a tempo is one only when it was requested: in music with no beat the tracker can hear about 242.
+FASTEST_HEARD = 200.0
 MIN_BEATS = 8
 
 KEY_NAMES = ("C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
@@ -182,6 +185,8 @@ def _settle_tempo(tempo, asked) -> tuple[float | None, float | None, str | None]
         return None, None, NOT_SURE
     note = None
     asked = _number(asked, *BPM_BOUND)
+    if whole > FASTEST_HEARD and not (asked and abs(whole / asked - 1) < OCTAVE_NEAR):
+        return None, None, NOT_SURE
     if asked:
         for factor, word in ((0.5, "halved"), (2.0, "doubled")):
             if abs(whole * factor / asked - 1) < OCTAVE_NEAR:
