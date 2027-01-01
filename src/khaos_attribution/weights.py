@@ -506,6 +506,14 @@ def fetch_url(url: str, dest: Path | str, *, base: str | None = None,
     return True
 
 
+def fetch_address(url: str, dest: Path | str, size: int, sha256: str,
+                  progress: Callable[[str], None] | None = None) -> None:
+    """One file no hub publishes, from its publisher's address, else the Khaos mirror, each held to the caller's pin."""
+    _download([_Source("its publisher", url, TIMEOUT, "khaos-weights", False),
+               _Source("the Khaos mirror", f"{base_url()}/{URLS_DIR}/{url.split('://', 1)[1]}", TIMEOUT, "khaos-weights", False)],
+              Path(dest), size, sha256, progress, pinned=True)
+
+
 def anonymous_hub_env(env: dict | None = None) -> dict:
     """`env` (this process's by default) with no hub token, no saved login and no netrc for the hub library to find."""
     out = {k: v for k, v in (os.environ if env is None else env).items() if k not in TOKEN_VARS}
