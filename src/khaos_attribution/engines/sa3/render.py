@@ -194,11 +194,14 @@ class Renderer:
         row = DESCRIPTOR.render_settings(variant, steps=req.steps, guidance_scale=req.guidance_scale,
                                          apg_scale=req.extra.get("apg_scale"))
         lo, hi = DESCRIPTOR.bound("duration_seconds")
+        window = float(DESCRIPTOR.rework["window_seconds"])
         adapter_path, scale = self.adapter or (None, None)
-        seconds = rework.pop("seconds", req.duration_seconds)
+        new_piece = rework.get("mode", "text2music") == "text2music"
+        # A rework pass is held to its window; only a new piece may be longer, on the model's whole window.
+        seconds = min(max(float(rework.pop("seconds", req.duration_seconds)), lo), hi if new_piece else window)
         return {"runtime": self.runtime, "model": DESCRIPTOR.variant_config(variant), "variant": variant,
                 "prompt": req.prompt, "negative_prompt": req.negative_prompt,
-                "seconds": min(max(float(seconds), lo), hi), "seed": req.seed,
+                "seconds": seconds, "full_window": new_piece and seconds > window, "seed": req.seed,
                 "steps": int(row["steps"]), "cfg_scale": float(row["guidance_scale"]), "apg_scale": float(row["apg_scale"]),
                 "adapter": adapter_path, "adapter_scale": scale, "out": str(out_path),
                 "checkpoint_dir": str(self.checkpoint_dir) if self.checkpoint_dir else None,
@@ -265,10 +268,10 @@ class Renderer:
 
     # ── the reworks ──────────────────────────────────────────────────────────
     def _limits(self) -> tuple:
-        """``(sample_rate, frame, window)`` in samples; at the window the worker's seconds clamp to the bound itself."""
+        """``(sample_rate, frame, window)`` in samples; at the window a rework's seconds clamp to the window itself."""
         sr = DESCRIPTOR.sample_rate
         frame = int(DESCRIPTOR.rework["frame_samples"])
-        return sr, frame, int(DESCRIPTOR.bound("duration_seconds")[1] * sr)
+        return sr, frame, int(DESCRIPTOR.rework["window_seconds"] * sr)
 
     def _readable(self, path: Path, work: Path) -> Path:
         """The source as both runtimes read it natively, 16-bit WAV at the engine's rate: the file itself when it

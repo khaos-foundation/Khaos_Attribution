@@ -96,7 +96,7 @@
   "bounds": {
     "duration_seconds": [
       5,
-      120
+      300
     ],
     "steps": [
       1,
@@ -126,7 +126,8 @@
     "says_timing": true
   },
   "rework": {
-    "note": "Noise is where sampling starts between the source (0) and pure noise (1); below 1 it also starts the schedule there, so fewer of the steps run. Touch up, Rework and Rewrite are the rooms' conservative, balanced and aggressive. An extend's context is the end of what is there; a chunk of null fills the rest of the window.",
+    "note": "Noise is where sampling starts between the source (0) and pure noise (1); below 1 it also starts the schedule there, so fewer of the steps run. Touch up, Rework and Rewrite are the rooms' conservative, balanced and aggressive. An extend's context is the end of what is there; a chunk of null fills the rest of the window. The window is the longest stretch one rework pass is given; a new piece may be longer, up to the duration bound, and is made in one pass.",
+    "window_seconds": 120,
     "frame_samples": 4096,
     "repaint_noise": {
       "conservative": 0.3,
@@ -187,7 +188,7 @@
     "resident_render": true
   },
   "memory": {
-    "resident_gb": 5.6,
+    "resident_gb": 6.0,
     "yielded_gb": 0.0,
     "scorer": {
       "base_gb": 8.7,

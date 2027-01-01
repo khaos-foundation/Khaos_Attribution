@@ -287,6 +287,15 @@ def test_a_rework_block_must_name_every_strength_the_rooms_offer():
         validate_descriptor(doc)
 
 
+def test_a_rework_block_names_its_window_and_never_one_longer_than_the_engine_makes():
+    doc = json.loads(resources.files("khaos_attribution.engines.sa3").joinpath("engine.json").read_text())
+    with pytest.raises(DescriptorError, match="past the 300 s"):
+        validate_descriptor({**doc, "rework": {**doc["rework"], "window_seconds": 301}})
+    del doc["rework"]["window_seconds"]
+    with pytest.raises(DescriptorError, match="window_seconds"):
+        validate_descriptor(doc)
+
+
 def test_a_short_chunk_the_worker_renders_long_is_trimmed_to_its_plan(engine, tmp_path):
     short = tmp_path / "short.wav"
     sf.write(str(short), tone(2.0), SR, subtype="PCM_16")

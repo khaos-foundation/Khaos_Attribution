@@ -54,15 +54,29 @@ def test_a_render_reaches_the_worker_in_the_engines_words_and_comes_back_as_a_re
     r = R.Renderer(repo_dir=fake_engine, device="cpu")
     adapter = tmp_path / "adapter_model.safetensors"
     adapter.write_bytes(b"w")
-    req = RenderRequest(prompt="a bright sting", duration_seconds=300, seed=7, adapter_scale=0.85, steps=None)
+    req = RenderRequest(prompt="a bright sting", duration_seconds=400, seed=7, adapter_scale=0.85, steps=None)
     out = r.generate(req, adapter, tmp_path / "out.wav")
     assert out.audio_path == tmp_path / "out.wav" and out.seed == 7 and out.variant == "base"
     assert out.applied_scale == 0.85 and out.scale_applied_via == "lora_strength"
-    assert out.params["steps"] == 50 and out.params["guidance_scale"] == 7.0 and out.params["duration"] == 120, \
+    assert out.params["steps"] == 50 and out.params["guidance_scale"] == 7.0 and out.params["duration"] == 300, \
         "the descriptor's row fills what was not asked, and the duration is clamped to the engine's bound"
     assert out.params["runtime"] == "torch" and out.params["sample_rate"] == 44100
     with wave.open(str(out.audio_path), "rb") as fh:
-        assert fh.getframerate() == 44100 and fh.getnframes() == 120 * 44100
+        assert fh.getframerate() == 44100 and fh.getnframes() == 300 * 44100
+
+
+def test_only_a_new_piece_longer_than_a_rework_pass_is_asked_of_the_models_whole_window(fake_engine, tmp_path):
+    """A piece no longer than the window, and every rework pass, reaches the worker as it always has."""
+    r = R.Renderer(repo_dir=fake_engine, device="cpu")
+
+    def asked(length, **rework):
+        return r.worker_request(RenderRequest(prompt="p", duration_seconds=length, seed=1), tmp_path / "o.wav", **rework)
+    assert R.DESCRIPTOR.bound("duration_seconds") == (5, 300) and R.DESCRIPTOR.rework["window_seconds"] == 120
+    assert [asked(s)["full_window"] for s in (30, 120, 120.5, 300)] == [False, False, True, True]
+    assert asked(300)["seconds"] == 300 and asked(301)["seconds"] == 300
+    for mode in ("retake", "audio2audio", "repaint", "extend"):
+        pass_ = asked(300, seconds=r._seconds(120 * 44100, 44100), mode=mode)
+        assert pass_["seconds"] == 120 and not pass_["full_window"], "a rework pass is held to the window exactly"
 
 
 def test_the_worker_request_carries_the_adapter_and_the_callers_settings(fake_engine, tmp_path):
@@ -210,7 +224,11 @@ def test_the_torch_worker_prints_a_row_at_each_step_the_sampler_reports(monkeypa
     class Model:
         model = types.SimpleNamespace(sample_rate=44100)
 
+        model_config = {"sample_size": 16777216}
+        asked = []
+
         def generate(self, callback=None, steps=0, **kw):
+            self.asked.append(kw)
             for i in range(steps):
                 if callback is not None:
                     callback({"i": i, "x": None})
@@ -222,3 +240,6 @@ def test_the_torch_worker_prints_a_row_at_each_step_the_sampler_reports(monkeypa
     assert WK.render_torch(req)["seed"] == 1
     rows = [json.loads(line[len("khaos-row "):]) for line in capsys.readouterr().out.splitlines() if line.startswith("khaos-row ")]
     assert rows == [{"step": 1, "of": 3}, {"step": 2, "of": 3}, {"step": 3, "of": 3}]
+    assert "sample_size" not in Model.asked[-1], "a piece inside Stability's default window is made as it always was"
+    WK.render_torch({**req, "seconds": 300.0, "full_window": True})
+    assert Model.asked[-1]["sample_size"] == 16777216 and Model.asked[-1]["duration"] == 300.0

@@ -154,7 +154,7 @@ def test_capabilities_say_what_a_form_may_offer_and_explain_each_control_it_must
     assert ace["sings"] and ace["musical"] and ace["absent"] == {} and ace["bounds"]["duration"] == [5, 600]
     assert ace["variants"]["turbo"]["step_clamp"] is None and ace["default_variant"] == "turbo"
     sa3 = E.capabilities("stable-audio-3")
-    assert not sa3["sings"] and not sa3["musical"] and sa3["bounds"]["duration"] == [5, 120]
+    assert not sa3["sings"] and not sa3["musical"] and sa3["bounds"]["duration"] == [5, 300]
     assert sa3["absent"]["lyrics"].startswith("Stable Audio 3 Medium does not sing")
     assert sa3["absent"]["musical"] == ("Stable Audio 3 Medium takes no tempo, key or time signature; "
                                         "describe the feel in the prompt instead.")

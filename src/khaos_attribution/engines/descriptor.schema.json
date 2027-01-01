@@ -287,12 +287,13 @@
     },
     "rework": {
       "type": "object",
-      "description": "How an engine that reworks around its own worker does it: the noise each strength starts from, the seam crossfade, and an extend's context and chunk; both rooms read it through the contract.",
+      "description": "How an engine that reworks around its own worker does it: the window one pass is given, the noise each strength starts from, the seam crossfade, and an extend's context and chunk; both rooms read it through the contract.",
       "additionalProperties": false,
-      "required": ["frame_samples", "repaint_noise", "retake_noise", "audio2audio_noise", "noise_floor",
+      "required": ["window_seconds", "frame_samples", "repaint_noise", "retake_noise", "audio2audio_noise", "noise_floor",
                    "crossfade_seconds", "extend_context_seconds", "extend_chunk_seconds"],
       "properties": {
         "note": {"type": "string"},
+        "window_seconds": {"type": "number", "exclusiveMinimum": 0, "description": "The longest stretch one rework pass is given; never above the duration bound."},
         "frame_samples": {"type": "integer", "minimum": 1},
         "repaint_noise": {
           "type": "object",
