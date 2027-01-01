@@ -13,7 +13,8 @@ from khaos_attribution.engines.worker_process import LINUX_ONLY, POSIX_ONLY
 ALLOWED_MISSING = ("torch", "torchaudio", "librosa", "huggingface_hub", "huggingface_hub.constants", "accelerate",
                    "transformers.integrations.accelerate")
 # Every other reason, word for word: a tool or a file a machine may lack, and the tests of another platform.
-ALLOWED_REASONS = ("torchaudio aligner not installed", "ffmpeg unavailable", "FFmpeg is not installed", "no ffmpeg",
+ALLOWED_REASONS = ("torchaudio aligner not installed", "the beat tracker or its model is not installed",
+                   "ffmpeg unavailable", "FFmpeg is not installed", "no ffmpeg",
                    "the base model's config is not in this machine's cache", "no ACE-Step checkout beside this one",
                    "no Python 3.11 on this machine to load the contract under",
                    "no Python 3.11 with numpy and jsonschema on this machine to import the contract under",
@@ -23,7 +24,8 @@ TORCH_RUN_NEEDS = ("torch", "torchaudio", "librosa", "huggingface_hub", "hugging
                    "accelerate", "transformers", "transformers.integrations.accelerate")
 if os.environ.get("KHAOS_TORCH_RUN") == "1":
     ALLOWED_MISSING = tuple(m for m in ALLOWED_MISSING if m not in TORCH_RUN_NEEDS) + ("opentimestamps",)
-    ALLOWED_REASONS = tuple(r for r in ALLOWED_REASONS if r != "torchaudio aligner not installed")
+    ALLOWED_REASONS = tuple(r for r in ALLOWED_REASONS if r not in ("torchaudio aligner not installed",
+                                                                   "the beat tracker or its model is not installed"))
 
 _unexpected: list = []
 

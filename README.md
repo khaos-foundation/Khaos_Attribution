@@ -19,6 +19,8 @@ was generated) and `aspects` (per-aspect shares — harmony, rhythm, timbre —
 which are descriptor agreement, never causal influence), `embedding`,
 `lyric_align`, `prompt_expansion` (Simple mode's rules and exemplars),
 `caption_fit` (whether a prompt reads like the artist's captions and keeps the request),
+`stem_labels` (the measured tempo and key a separated stem carries in its name, its tags, its loop chunk and the record
+beside it; the room's environment brings `beat-this` and `librosa`),
 `caption_vocabulary` (the claim words captions and lints read), `translation` (Expand's translator:
 the prompt, the lint, the request check and the fallback to the listener's own words),
 and `catalogue` (the artist's usual tempo/key/time signature).
