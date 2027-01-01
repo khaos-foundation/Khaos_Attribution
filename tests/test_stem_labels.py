@@ -71,7 +71,7 @@ def test_one_view_that_hears_another_key_leaves_the_key_out():
 
 @pytest.mark.parametrize("bad", [
     None, [], "x", {}, {"tempo": [1], "keys": "A minor"}, reading(whole=float("nan")), reading(whole="92", first="92", second="92"),
-    reading(whole=True, first=True, second=True), reading(whole=900, first=900, second=900), reading(whole=5, first=5, second=5)])
+    reading(whole=True, first=True, second=True), reading(whole=900, first=900, second=900), reading(whole=10 ** 400, first=10 ** 400, second=10 ** 400), reading(whole=5, first=5, second=5)])
 def test_a_reading_that_is_not_numbers_in_range_is_never_a_tempo(bad):
     got = L.settle(bad)
     assert got.bpm is None and got.loop_bpm is None and got.bpm_note
@@ -132,9 +132,11 @@ def test_a_signed_or_labelled_stem_is_refused_and_no_stem_of_the_set_changes(tmp
     data = second.read_bytes() + name + struct.pack("<I", 2) + b"xx"
     second.write_bytes(data[:4] + struct.pack("<I", len(data) - 8) + data[8:])
     before = {p: p.read_bytes() for p in (first, second)}
+    (tmp_path / L.LABELS_FILE).write_text('{"bpm": 200.0}')
     with pytest.raises(ValueError, match="already carries"):
         L.write([first, second], L.settle(reading()))
     assert {p: p.read_bytes() for p in (first, second)} == before
+    # Labels an earlier set left never describe this one.
     assert sorted(p.name for p in tmp_path.iterdir()) == ["bass.wav", "other.wav"]
 
 

@@ -509,7 +509,7 @@ def fetch_url(url: str, dest: Path | str, *, base: str | None = None,
 def fetch_address(url: str, dest: Path | str, size: int, sha256: str,
                   progress: Callable[[str], None] | None = None) -> None:
     """One file no hub publishes, from its publisher's address, else the Khaos mirror, each held to the caller's pin."""
-    _download([_Source("its publisher", url, TIMEOUT, "khaos-weights", False),
+    _download([_Source("its publisher", url, TIMEOUT, None, False),
                _Source("the Khaos mirror", f"{base_url()}/{URLS_DIR}/{url.split('://', 1)[1]}", TIMEOUT, "khaos-weights", False)],
               Path(dest), size, sha256, progress, pinned=True)
 

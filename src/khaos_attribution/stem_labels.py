@@ -11,7 +11,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import math
 import os
 import shutil
 import struct
@@ -169,7 +168,8 @@ class Labels:
 
 
 def _number(value, lo: float, hi: float) -> float | None:
-    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and lo <= value <= hi
+    # The range turns away NaN, the infinities and an integer too long for a float.
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and lo <= value <= hi
     return float(value) if ok else None
 
 
@@ -290,8 +290,10 @@ def _seconds(path: Path) -> float:
 
 
 def write(stems: list[Path], labels: Labels) -> None:
-    """Put the labels on a set of stems and keep them beside it, the audio untouched: every stem or none."""
+    """Put the labels on a set of stems and keep them beside it, the audio untouched. Raises when it cannot; the stems are
+    then exported as never measured."""
     folder, fresh = stems[0].parent, []
+    (folder / LABELS_FILE).unlink(missing_ok=True)
     try:
         for path in stems:
             chunks = _acid(labels, _seconds(path), pitched=path.stem != "drums") + _id3(labels)
