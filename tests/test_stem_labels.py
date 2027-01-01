@@ -57,6 +57,15 @@ def test_only_a_reading_an_octave_from_the_requested_tempo_is_moved_to_it(asked,
     assert got.loop_bpm == pytest.approx(bpm, abs=0.06)
 
 
+@pytest.mark.parametrize("heard, asked, bpm", [
+    (241.92, None, None), (241.92, 121, None), (241.92, 90, None), (241.92, 240, 241.9), (199.0, None, 199.0), (199.0, 100, 99.5)])
+def test_a_tempo_heard_faster_than_music_goes_is_one_only_when_it_was_requested(heard, asked, bpm):
+    """241.92 is what the tracker heard in a drone with no beat, steadily from start to end."""
+    got = L.settle(reading(whole=heard, first=heard, second=heard, fit=0.95), asked)
+    assert got.bpm == bpm and (got.loop_bpm is None) == (bpm is None)
+    assert got.key == KEY and (bpm or got.bpm_note == L.NOT_SURE)
+
+
 def test_a_tempo_that_does_not_hold_steady_is_named_and_never_looped():
     got = L.settle(reading(fit=0.89))
     assert got.bpm == 92.1 and got.loop_bpm is None
