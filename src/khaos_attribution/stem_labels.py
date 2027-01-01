@@ -31,7 +31,8 @@ BEAT_MODEL_SHA256 = "8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8e
 
 # The tempo rule: each half of the piece reads within this share of the whole.
 HALVES_AGREE = 0.02
-# A reading this close to half or double the requested tempo is taken at the requested one's octave.
+# A reading this close to half or double the requested tempo is taken at the requested one's octave; a fast one this
+# close to the request itself is believed.
 OCTAVE_NEAR = 0.04
 # How tightly the beats hold one tempo from start to end (1 is exactly) before a loop may be made of it.
 STEADY = 0.9

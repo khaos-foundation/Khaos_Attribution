@@ -59,7 +59,7 @@ def test_only_a_reading_an_octave_from_the_requested_tempo_is_moved_to_it(asked,
 
 @pytest.mark.parametrize("heard, asked, bpm", [
     (241.92, None, None), (241.92, 121, None), (241.92, 90, None), (241.92, 240, 241.9), (199.0, None, 199.0), (199.0, 100, 99.5)])
-def test_a_tempo_heard_faster_than_music_goes_is_one_only_when_it_was_requested(heard, asked, bpm):
+def test_a_tempo_heard_above_200_is_one_only_when_it_was_requested(heard, asked, bpm):
     """241.92 is what the tracker heard in a drone with no beat, steadily from start to end."""
     got = L.settle(reading(whole=heard, first=heard, second=heard, fit=0.95), asked)
     assert got.bpm == bpm and (got.loop_bpm is None) == (bpm is None)
