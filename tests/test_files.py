@@ -97,7 +97,19 @@ def test_a_missing_folder_lists_as_the_plain_call_does(tmp_path):
 def test_remove_tree_takes_a_folder_whose_twins_vanish_with_their_files(tmp_path, monkeypatch):
     """A twin that is gone by the time rmtree reaches it, as on exFAT, is not an error."""
     _seed(tmp_path / "run")
-    real_unlink = os.unlink
+    real_unlink, real_scandir = os.unlink, os.scandir
+
+    class FilesThenTwins(list):
+        """A folder's entries, each twin after the files: a disk lists them in an order of its own."""
+        def __init__(self, folder):
+            with real_scandir(folder) as entries:
+                super().__init__(sorted(entries, key=lambda e: os.fsdecode(e.name).startswith("._")))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return None
 
     def unlink_with_twin(path, *args, **kwargs):
         real_unlink(path, *args, **kwargs)
@@ -110,6 +122,7 @@ def test_remove_tree_takes_a_folder_whose_twins_vanish_with_their_files(tmp_path
             pass
 
     monkeypatch.setattr(os, "unlink", unlink_with_twin)
+    monkeypatch.setattr(os, "scandir", FilesThenTwins)
     with pytest.raises(FileNotFoundError):
         shutil.rmtree(tmp_path / "run")
     F.remove_tree(tmp_path / "run")
