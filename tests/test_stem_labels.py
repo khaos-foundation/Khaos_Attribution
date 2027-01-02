@@ -10,11 +10,9 @@ import pytest
 
 from khaos_attribution import stem_labels as L
 
-KEY = "A minor"
 
-
-def reading(whole=92.1, first=92.0, second=92.2, fit=0.97, key=KEY):
-    return {"tempo": {"whole": whole, "first": first, "second": second, "fit": fit}, "keys": [[key] * 3] * 3}
+def reading(whole=92.1, first=92.0, second=92.2, fit=0.97):
+    return {"tempo": {"whole": whole, "first": first, "second": second, "fit": fit}}
 
 
 def wav(path, seconds=2.0, rate=48000):
@@ -37,15 +35,15 @@ def chunks(path):
 
 # ── The rule ──
 
-def test_a_reading_that_agrees_with_itself_earns_both_labels():
-    got = L.settle(reading())
-    assert (got.bpm, got.key, got.loop_bpm, got.bpm_note, got.key_note) == (92.1, KEY, 92.1, None, None)
+def test_a_steady_reading_that_agrees_with_itself_earns_a_tempo():
+    for fit in (0.97, L.STEADY):
+        assert L.settle(reading(fit=fit)) == L.Labels(bpm=92.1, loop_bpm=92.1, bpm_note=None)
 
 
-@pytest.mark.parametrize("tempo", [{"first": 88.0}, {"second": 96.0}, {"whole": None}, {"first": None}])
-def test_halves_that_disagree_or_too_few_beats_leave_the_tempo_out_and_the_key_in(tempo):
-    got = L.settle(reading(**tempo))
-    assert (got.bpm, got.loop_bpm, got.bpm_note, got.key) == (None, None, L.NOT_SURE, KEY)
+@pytest.mark.parametrize("tempo", [{"first": 88.0}, {"second": 96.0}, {"whole": None}, {"first": None},
+                                   {"fit": 0.89}, {"fit": None}, {"fit": float("nan")}, {"fit": "1"}])
+def test_halves_that_disagree_too_few_beats_or_a_beat_that_wanders_leave_the_tempo_out(tempo):
+    assert L.settle(reading(**tempo), 92) == L.Labels(bpm_note=L.NOT_SURE)
 
 
 @pytest.mark.parametrize("asked, bpm, note", [
@@ -63,47 +61,24 @@ def test_a_tempo_heard_above_200_is_one_only_when_it_was_requested(heard, asked,
     """241.92 is what the tracker heard in a drone with no beat, steadily from start to end."""
     got = L.settle(reading(whole=heard, first=heard, second=heard, fit=0.95), asked)
     assert got.bpm == bpm and (got.loop_bpm is None) == (bpm is None)
-    assert got.key == KEY and (bpm or got.bpm_note == L.NOT_SURE)
-
-
-def test_a_tempo_that_does_not_hold_steady_is_named_and_never_looped():
-    got = L.settle(reading(fit=0.89))
-    assert got.bpm == 92.1 and got.loop_bpm is None
-
-
-def test_one_view_that_hears_another_key_leaves_the_key_out():
-    heard = reading()
-    heard["keys"] = [[KEY] * 3, [KEY] * 3, [KEY, KEY, "A major"]]
-    got = L.settle(heard)
-    assert got.key is None and got.key_note == L.NOT_SURE and got.bpm == 92.1
+    assert bpm or got.bpm_note == L.NOT_SURE
 
 
 @pytest.mark.parametrize("bad", [
-    None, [], "x", {}, {"tempo": [1], "keys": "A minor"}, reading(whole=float("nan")), reading(whole="92", first="92", second="92"),
+    None, [], "x", {}, {"tempo": [1]}, reading(whole=float("nan")), reading(whole="92", first="92", second="92"),
     reading(whole=True, first=True, second=True), reading(whole=900, first=900, second=900), reading(whole=10 ** 400, first=10 ** 400, second=10 ** 400), reading(whole=5, first=5, second=5)])
 def test_a_reading_that_is_not_numbers_in_range_is_never_a_tempo(bad):
     got = L.settle(bad)
     assert got.bpm is None and got.loop_bpm is None and got.bpm_note
 
 
-@pytest.mark.parametrize("key", ["../../etc/passwd", "a minor", "H major", "A minor\n", None, 7])
-def test_a_key_not_on_the_list_is_never_a_label(key):
-    assert L.settle(reading(key=key)).key is None
-
-
 # ── Where the labels go ──
 
-@pytest.mark.parametrize("labels, name", [
-    (L.Labels(bpm=92.1, key="A minor"), "drums_92bpm_Amin.wav"), (L.Labels(bpm=92.1), "drums_92bpm.wav"),
-    (L.Labels(key="F# major"), "drums_F#maj.wav"), (L.Labels(), "drums.wav")])
-def test_a_name_says_only_what_was_measured(labels, name):
-    assert L.file_name("drums", labels) == name
-
-
-def test_the_record_always_answers_and_says_why_a_value_is_missing():
-    assert L.record(L.settle(reading())) == {"bpm": 92.1, "key": KEY, "measured_from": "full mix"}
-    assert L.record(L.Labels()) == {"bpm": None, "key": None, "measured_from": "full mix",
-                                    "bpm_note": "not measured", "key_note": "not measured"}
+def test_a_name_and_a_record_say_the_tempo_or_why_there_is_none():
+    got = L.settle(reading())
+    assert (L.file_name("drums", got), L.record(got)) == ("drums_92bpm.wav", {"bpm": 92.1, "measured_from": "full mix"})
+    assert L.file_name("drums", L.Labels()) == "drums.wav"
+    assert L.record(L.Labels()) == {"bpm": None, "measured_from": "full mix", "bpm_note": "not measured"}
 
 
 def test_the_four_stems_are_labelled_and_their_audio_is_untouched(tmp_path):
@@ -113,37 +88,34 @@ def test_the_four_stems_are_labelled_and_their_audio_is_untouched(tmp_path):
     for path in stems:
         got = chunks(path)
         assert got[b"data"] == before[path.stem]
-        assert b"TBPM\0\0\0\x03\0\0\x0392" in got[b"id3 "] and b"TKEY\0\0\0\x03\0\0\x03Am" in got[b"id3 "]
+        assert b"TBPM\0\0\0\x03\0\0\x0392" in got[b"id3 "]
         flags, root, _, _, beats, denominator, numerator, bpm = struct.unpack("<IHHfIHHf", got[b"acid"])
-        # Drums have no note to follow a project's key by.
-        assert (flags, root) == ((4, 0) if path.stem == "drums" else (6, 57))
+        # Stretched, with no note to follow a project's key by.
+        assert (flags, root) == (4, 0)
         assert (beats, numerator, denominator, round(bpm, 1)) == (3, 3, 4, 92.1)
     assert L.read(tmp_path) == L.settle(reading(), 92, "3/4")
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted([L.LABELS_FILE, *(p.name for p in stems)])
 
 
-def test_a_piece_with_no_steady_tempo_gets_tags_and_no_loop(tmp_path):
-    L.write([wav(tmp_path / "bass.wav")], L.settle(reading(fit=0.5)))
-    assert set(chunks(tmp_path / "bass.wav")) == {b"fmt ", b"data", b"id3 "}
-
-
-def test_a_piece_with_no_labels_leaves_its_stems_byte_for_byte_and_says_why(tmp_path):
+@pytest.mark.parametrize("tempo", [{"first": 70}, {"fit": 0.5}])
+def test_a_piece_with_no_tempo_leaves_its_stems_byte_for_byte_and_says_why(tmp_path, tempo):
     path = wav(tmp_path / "bass.wav")
     before = path.read_bytes()
-    L.write([path], L.settle(reading(first=70, key="x")))
+    L.write([path], L.settle(reading(**tempo)))
     assert path.read_bytes() == before
     assert L.record(L.read(tmp_path))["bpm_note"] == "not sure"
 
 
+@pytest.mark.parametrize("fit", [0.97, 0.5])
 @pytest.mark.parametrize("name", [b"C2PA", b"id3 ", b"acid"])
-def test_a_signed_or_labelled_stem_is_refused_and_no_stem_of_the_set_changes(tmp_path, name):
+def test_a_signed_or_labelled_stem_is_refused_and_no_stem_of_the_set_changes(tmp_path, name, fit):
     first, second = wav(tmp_path / "bass.wav"), wav(tmp_path / "other.wav")
     data = second.read_bytes() + name + struct.pack("<I", 2) + b"xx"
     second.write_bytes(data[:4] + struct.pack("<I", len(data) - 8) + data[8:])
     before = {p: p.read_bytes() for p in (first, second)}
     (tmp_path / L.LABELS_FILE).write_text('{"bpm": 200.0}')
     with pytest.raises(ValueError, match="already carries"):
-        L.write([first, second], L.settle(reading()))
+        L.write([first, second], L.settle(reading(fit=fit)))
     assert {p: p.read_bytes() for p in (first, second)} == before
     # Labels an earlier set left never describe this one.
     assert sorted(p.name for p in tmp_path.iterdir()) == ["bass.wav", "other.wav"]
@@ -151,8 +123,9 @@ def test_a_signed_or_labelled_stem_is_refused_and_no_stem_of_the_set_changes(tmp
 
 def test_stems_that_were_never_measured_read_as_not_measured(tmp_path):
     assert L.read(tmp_path) == L.Labels()
-    (tmp_path / L.LABELS_FILE).write_text("[1]")
-    assert L.read(tmp_path) == L.Labels()
+    for kept in ("[1]", '{"bpm": 92.1, "key": "A minor"}'):
+        (tmp_path / L.LABELS_FILE).write_text(kept)
+        assert L.read(tmp_path) == L.Labels()
 
 
 def test_other_readers_find_the_tags_and_the_loop_and_a_signature_seals_them(tmp_path):
@@ -219,44 +192,40 @@ def test_the_model_comes_from_its_publisher_then_the_mirror_and_only_as_pinned(p
     assert asked == []
 
 
-def test_a_missing_model_costs_the_tempo_alone_and_is_never_fetched(publisher, tmp_path, monkeypatch):
+def test_a_missing_model_costs_the_tempo_and_is_never_fetched(publisher, tmp_path):
     pytest.importorskip("soundfile")
     _served, asked, _mirror = publisher
-    monkeypatch.setattr(L, "_read_keys", lambda mono, sr: [[KEY] * 3] * 3)
-    assert L.measure(wav(tmp_path / "x.wav")) == {"tempo": None, "keys": [[KEY] * 3] * 3}
+    assert L.measure(wav(tmp_path / "x.wav")) == {"tempo": None}
     assert asked == []
 
 
 def test_a_file_that_cannot_be_heard_is_a_reading_of_nothing(tmp_path):
     (tmp_path / "x.wav").write_bytes(b"not audio")
-    assert L.measure(tmp_path / "x.wav") == {"tempo": None, "keys": None}
+    assert L.measure(tmp_path / "x.wav") == {"tempo": None}
 
 
 # ── Hearing ──
 
 needs_tracker = pytest.mark.skipif(
-    not all(importlib.util.find_spec(m) for m in ("torch", "beat_this", "librosa", "soundfile"))
+    not all(importlib.util.find_spec(m) for m in ("torch", "beat_this", "soundfile"))
     or not L.beat_model_ready(), reason="the beat tracker or its model is not installed")
 
 
 @needs_tracker
-def test_a_click_track_in_a_key_gets_its_tempo_and_key_and_a_tone_gets_no_tempo(tmp_path):
+def test_a_click_track_gets_its_tempo_and_a_tone_gets_none(tmp_path):
     import numpy as np
     import soundfile as sf
     rate, seconds, bpm = 44100, 30, 104
     t = np.arange(rate * seconds) / rate
     out = np.zeros(len(t))
-    chords = [(57, 60, 64), (62, 65, 69), (64, 68, 71), (57, 60, 64)]   # A minor: i iv V i
     for n in range(int(seconds * bpm / 60)):
         at = int(n * 60 / bpm * rate)
         length = min(int(rate * 60 / bpm), len(t) - at)
         s = np.arange(length) / rate
         out[at:at + length] += 0.5 * np.exp(-s * 60) * np.sin(2 * np.pi * 110 * s * np.exp(-s * 20))
         out[at:at + int(0.02 * rate)][:length] += 0.2 * np.random.default_rng(n).standard_normal(min(int(0.02 * rate), length))
-        for note in chords[n // 4 % 4]:
-            out[at:at + length] += 0.08 * np.sin(2 * np.pi * 440 * 2 ** ((note - 69) / 12) * s) * np.exp(-s * 2)
     sf.write(tmp_path / "clicks.wav", (out / np.abs(out).max() * 0.8).astype("float32"), rate)
     got = L.settle(json.loads(json.dumps(L.measure(tmp_path / "clicks.wav"))), bpm)
-    assert got.bpm == pytest.approx(bpm, abs=0.3) and got.loop_bpm and got.key == KEY
+    assert got.bpm == pytest.approx(bpm, abs=0.3) and got.loop_bpm
     sf.write(tmp_path / "tone.wav", (0.3 * np.sin(2 * np.pi * 220 * t)).astype("float32"), rate)
     assert L.settle(L.measure(tmp_path / "tone.wav"), bpm).bpm is None
