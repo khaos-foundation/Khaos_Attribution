@@ -36,10 +36,12 @@ _CHANNEL_GAINS = (1.0, 1.0, 1.0, 1.41, 1.41)
 @dataclass(frozen=True)
 class Finished:
     """A piece as its file holds it: 16-bit samples shaped (frames, channels), to be written as they are; the mark's
-    strength, None where no mark was asked; the loudness report, None where no level was asked or it could not be set."""
+    strength, None where no mark was asked; the loudness report, None where no level was asked or it could not be set;
+    the drop of the quieter copy the mark was worked out on (Watermarker.QUIET_COPY_DB), None where it was not."""
     samples: np.ndarray
     strength: float | None
     loudness: dict | None
+    mark_copy_db: float | None = None
 
 
 def finish(audio, sample_rate: int, watermark_id: int | None, *, target_lufs: float | None = TARGET_LUFS,
@@ -54,13 +56,14 @@ def finish(audio, sample_rate: int, watermark_id: int | None, *, target_lufs: fl
                                  headroom_db=MARK_HEADROOM_DB if watermark_id is not None else 0.0)
         except Exception:  # noqa: BLE001 — a level is a serving aid: a piece is made without it, never without its mark
             log.exception("The level could not be set: the audio is marked as it was rendered")
-    strength = None
+    strength = copy_db = None
     if watermark_id is not None:
-        host, strength = (marker or Watermarker).embed_verified(host, sample_rate, watermark_id, as_pcm16=True)
+        mark = (marker or Watermarker).embed_verified(host, sample_rate, watermark_id, as_pcm16=True)
+        (host, strength), copy_db = mark, getattr(mark, "copy_db", None)
     samples = pcm16(host)
     if report is not None:
         report = _checked(report, samples, sample_rate)
-    return Finished(samples, strength, report)
+    return Finished(samples, strength, report, copy_db)
 
 
 def level(audio: np.ndarray, sample_rate: int, target_lufs: float = TARGET_LUFS,

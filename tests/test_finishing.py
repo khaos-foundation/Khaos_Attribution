@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from khaos_attribution import finishing as F
-from khaos_attribution.watermark import pcm16
+from khaos_attribution.watermark import Mark, pcm16
 
 SR = 48000
 ID = 50485
@@ -42,6 +42,22 @@ def test_the_mark_is_the_last_change_to_the_samples(dbfs):
     assert F.integrated_lufs(marker.given, SR) == pytest.approx(-14.0, abs=0.05)
     assert done.samples.dtype == np.int16 and np.array_equal(done.samples / 32768.0, marker.returned)
     assert marker.asked == (ID, {"as_pcm16": True}) and done.strength == 1.5
+
+
+def test_the_finished_piece_says_which_quieter_copy_its_mark_was_worked_out_on():
+    """A mark worked out on the host leaves mark_copy_db None and every other field as it was; a copy's drop is carried."""
+    host_mark = F.finish(_sine(-9.0, seconds=1.0), SR, ID, marker=_Marker())
+    assert host_mark.mark_copy_db is None and host_mark.strength == 1.5
+
+    class Copied(_Marker):
+        def embed_verified(self, audio, sr, watermark_id, **asked):
+            return Mark(*super().embed_verified(audio, sr, watermark_id, **asked), copy_db=6.0)
+
+    copied = F.finish(_sine(-9.0, seconds=1.0), SR, ID, marker=Copied())
+    assert copied.mark_copy_db == 6.0 and copied.strength == 1.5
+    assert np.array_equal(copied.samples, host_mark.samples) and copied.loudness == host_mark.loudness
+    assert F.Finished(host_mark.samples, 1.5, None).mark_copy_db is None
+    assert F.finish(_sine(-9.0, seconds=1.0), SR, None).mark_copy_db is None
 
 
 def test_a_file_written_from_the_samples_holds_exactly_them(tmp_path):
