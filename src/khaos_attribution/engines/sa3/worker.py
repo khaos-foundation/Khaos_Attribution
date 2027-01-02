@@ -91,6 +91,9 @@ def render_torch(req: dict, model=None) -> dict:
               "callback": lambda info: _row(int(info.get("i", 0)) + 1, steps)}
     if req.get("negative_prompt"):
         kwargs["negative_prompt"] = req["negative_prompt"]
+    if req.get("full_window"):
+        # Stability's generate defaults to a two-minute window; a longer piece needs the model's own.
+        kwargs["sample_size"] = int(model.model_config["sample_size"])
     if req.get("mode") in REWORKS:
         audio, sr = sf.read(str(req["source_audio"]), dtype="float32", always_2d=True)
         tensor = torch.from_numpy(audio.T)

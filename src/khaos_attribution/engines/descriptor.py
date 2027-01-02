@@ -228,6 +228,12 @@ def validate_descriptor(doc: dict) -> dict:
             raise DescriptorError(f"engine descriptor: recipe name {name!r} is not a plain token")
     if ("part_swap" in (doc.get("rework_modes") or [])) != bool(doc.get("part_swap")):
         raise DescriptorError("engine descriptor: part_swap is a rework mode exactly when its block says how")
+    if doc.get("rework"):
+        longest = doc["bounds"]["duration_seconds"]
+        longest = max(hi for _, hi in longest.values()) if isinstance(longest, dict) else longest[1]
+        if doc["rework"]["window_seconds"] > longest:
+            raise DescriptorError(f"engine descriptor: a rework pass is given {doc['rework']['window_seconds']} s, "
+                                  f"past the {longest} s the engine makes at all")
     keys = doc.get("render_setting_keys") or []
     for name, v in doc["variants"].items():
         missing = [k for k in keys if k not in v["render"]]
