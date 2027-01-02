@@ -732,7 +732,7 @@ wheels = [
 
 [[package]]
 name = "khaos-attribution"
-version = "0.72.1"
+version = "0.72.2"
 source = { editable = "." }
 dependencies = [
     { name = "jsonschema" },
