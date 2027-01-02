@@ -22,7 +22,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-# Far past any render inside the engines' bounds (two minutes of audio, 200 steps); longer work names its own limit.
+# Far past any render inside the engines' bounds at their own step counts; longer work names its own limit.
 DEFAULT_DEADLINE_S = 3600.0
 # As a timeout: DEFAULT_DEADLINE_S, read when the worker starts. None waits for ever.
 DEFAULT = object()
